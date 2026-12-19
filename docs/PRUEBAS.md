@@ -1,0 +1,37 @@
+# Pruebas de concepto (fase 0)
+
+Cada prueba responde una duda del plan antes de construir encima. Los resultados se anotan aquí con la fecha y el equipo donde se midieron.
+
+| # | Prueba | Éxito si | Dónde se mide |
+|---|---|---|---|
+| 1 | DuckDB embebido en Tauri compila en Windows | instalador menor de 60 MB | CI de Windows (instalador) |
+| 2 | CSV de 10 millones de filas con 4 GB para DuckDB | quitar duplicados, filtrar y agrupar sin cerrarse | CI de Windows y tu equipo (`poc/medir.ps1`) |
+| 3 | Vista previa con LIMIT en un flujo de 6 nodos | menos de 1 s por nodo | igual que la 2, y en la app al tocar cada nodo |
+| 4 | Tabla con TanStack Virtual y páginas desde Rust | desplazamiento fluido con 1 millón de filas | en la app: "Tabla completa" |
+| 5 | Informe HTML con ECharts adentro | se abre sin internet | en la app: "Exportar informe HTML", y pruebas automáticas |
+| 6 | PDF desde la ventana | se ve igual que la pantalla | en la app: "Imprimir a PDF" |
+| 7 | DuckDB lee solo los archivos elegidos | no lee ni escribe fuera de la lista | pruebas automáticas (`crates/streamline-core/tests/sandbox.rs`) |
+
+## Cómo correrlas en Windows
+1. Instala la app desde el instalador del CI, o corre `pnpm tauri dev`.
+2. Toca **Crear datos de prueba** (1 millón de filas), luego **Ejecutar flujo**, y revisa el tiempo de cada nodo abajo a la derecha de la vista previa.
+3. Abre **Tabla completa** y baja rápido con la rueda y con la barra: no debería verse "cargando…" más de un instante.
+4. **Exportar informe HTML**, desconecta el internet y abre el archivo.
+5. **Imprimir a PDF** y elige "Guardar como PDF".
+6. Para las pruebas 2 y 3 con el archivo grande: `./poc/medir.ps1` en PowerShell desde la carpeta del repositorio.
+
+## Resultados
+
+### 19 de diciembre de 2026 · servidor Linux de 4 núcleos y 15 GB, compilación de desarrollo
+Archivo de 10 millones de filas (505 MB), DuckDB 2.0.1 con 4 GB de memoria.
+
+| Prueba | Resultado |
+|---|---|
+| 2 · contar filas del archivo | 487 ms |
+| 2 · quitar duplicados, filtrar, agrupar y ordenar | 1,25 s (1,20 s la segunda vez) |
+| 3 · vista previa leyendo directo del CSV | 0,19 s (leer) a 1,56 s (quitar duplicados) |
+| 4 · cargar el archivo en una tabla del motor | 1,08 s |
+| 4 · página de 200 filas desde esa tabla | 11 a 13 ms, al inicio, al medio y al final |
+| 7 · lectura limitada | pasa: no lee ni escribe fuera de la lista, y la lista no se puede ampliar |
+
+Conclusión: las vistas previas que leen el CSV cada vez pasan de 1 s en los nodos que necesitan todo el archivo (quitar duplicados). Las páginas desde una tabla del motor tardan unos 12 ms. Por eso el nodo "Leer archivo" va a cargar el archivo una vez en una tabla y las vistas previas van a leer de ahí (decisión 012). Falta medir en Windows (CI y tu equipo).
