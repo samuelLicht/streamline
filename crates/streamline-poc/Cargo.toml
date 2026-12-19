@@ -1,0 +1,12 @@
+[package]
+name = "streamline-poc"
+description = "Pruebas de concepto de la fase 0: datos grandes, vistas previas, páginas y lectura limitada."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+streamline-core = { path = "../streamline-core" }
+serde_json.workspace = true
