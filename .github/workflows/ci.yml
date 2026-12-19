@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      bundle:
+        description: "Crear el instalador de Windows"
+        type: boolean
+        default: false
+      rows:
+        description: "Filas del archivo grande de la prueba 2"
+        type: string
+        default: "10000000"
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  motor-linux:
+    name: Motor (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-motor-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-motor-
+      - name: Pruebas del motor
+        run: cargo test -p streamline-core -p streamline-poc --locked
+
+  interfaz:
+    name: Interfaz
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm build
+
+  windows:
+    name: Windows (pruebas de concepto)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+          restore-keys: windows-
+      - name: Pruebas del motor
+        run: cargo test -p streamline-core --locked --release
+      - name: Pruebas 2, 3 y 4 con el archivo grande
+        shell: pwsh
+        run: |
+          $rows = "${{ github.event.inputs.rows }}"
+          if (-not $rows) { $rows = "10000000" }
+          cargo build -p streamline-poc --release --locked
+          New-Item -ItemType Directory -Force poc/salida | Out-Null
+          ./target/release/streamline-poc.exe generar $rows poc/salida/ventas.csv
+          ./target/release/streamline-poc.exe medir poc/salida/ventas.csv 4096 poc/salida/resultados-ci.md
+          Get-Content poc/salida/resultados-ci.md | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resultados-pruebas
+          path: poc/salida/resultados-ci.md
+      - uses: pnpm/action-setup@v4
+        if: github.event.inputs.bundle == 'true'
+      - uses: actions/setup-node@v4
+        if: github.event.inputs.bundle == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Instalador
+        if: github.event.inputs.bundle == 'true'
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm tauri build
+          Get-ChildItem target/release/bundle/nsis/*.exe | ForEach-Object { "Instalador: $($_.Name) ($([math]::Round($_.Length/1MB,1)) MB)" } | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: github.event.inputs.bundle == 'true'
+        with:
+          name: streamline-windows
+          path: target/release/bundle/nsis/*.exe
