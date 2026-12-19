@@ -124,7 +124,15 @@ impl Engine {
     /// Una página de la consulta: `limit` filas desde `offset`.
     pub fn page(&self, sql: &str, offset: u64, limit: u64) -> Result<Page, EngineError> {
         let columns = self.describe(sql)?;
-        let q = format!("SELECT * FROM ({sql}) LIMIT {limit} OFFSET {offset}");
+        let projection: Vec<String> = columns.iter().map(display_expr).collect();
+        let q = format!(
+            "SELECT {} FROM ({sql}) LIMIT {limit} OFFSET {offset}",
+            if projection.is_empty() {
+                "*".to_string()
+            } else {
+                projection.join(", ")
+            }
+        );
         let mut stmt = self.conn.prepare(&q)?;
         let n = columns.len();
         let mut rows_out = Vec::new();
@@ -154,6 +162,34 @@ impl Engine {
     pub fn execute(&self, sql: &str) -> Result<(), EngineError> {
         self.conn.execute_batch(sql)?;
         Ok(())
+    }
+}
+
+/// Expresión para mostrar una columna: números grandes y decimales como DOUBLE,
+/// fechas, horas, listas y demás como texto con el formato de DuckDB.
+fn display_expr(c: &Column) -> String {
+    let id = crate::sql::ident(&c.name);
+    let t = c.data_type.to_ascii_uppercase();
+    let simple = [
+        "BOOLEAN",
+        "TINYINT",
+        "SMALLINT",
+        "INTEGER",
+        "BIGINT",
+        "UTINYINT",
+        "USMALLINT",
+        "UINTEGER",
+        "UBIGINT",
+        "FLOAT",
+        "DOUBLE",
+        "VARCHAR",
+    ];
+    if simple.contains(&t.as_str()) {
+        id
+    } else if t == "HUGEINT" || t == "UHUGEINT" || t.starts_with("DECIMAL") {
+        format!("CAST({id} AS DOUBLE) AS {id}")
+    } else {
+        format!("CAST({id} AS VARCHAR) AS {id}")
     }
 }
 
@@ -205,5 +241,17 @@ mod tests {
         assert_eq!(p.rows.len(), 10);
         assert_eq!(p.columns[0].name, "n");
         assert_eq!(p.rows[0][0], serde_json::json!(990));
+    }
+
+    #[test]
+    fn muestra_tipos_especiales() {
+        let e = Engine::open(EngineConfig::default()).unwrap();
+        let p = e
+            .page("SELECT sum(range) AS s, DATE '2026-12-19' AS d, 1.25::DECIMAL(5,2) AS m, [1, 2] AS l FROM range(10)", 0, 1)
+            .unwrap();
+        assert_eq!(p.rows[0][0], serde_json::json!(45.0));
+        assert_eq!(p.rows[0][1], serde_json::json!("2026-12-19"));
+        assert_eq!(p.rows[0][2], serde_json::json!(1.25));
+        assert_eq!(p.rows[0][3], serde_json::json!("[1, 2]"));
     }
 }

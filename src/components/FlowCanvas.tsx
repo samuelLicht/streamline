@@ -45,7 +45,7 @@ interface Props {
 }
 
 const POS: Record<string, [number, number]> = {
-  leer: [0, 40], dup: [200, 40], filtro: [400, 40], cols: [200, 170], agrupar: [400, 170], orden: [600, 105],
+  leer: [0, 105], dup: [210, 40], filtro: [420, 170], cols: [630, 40], agrupar: [840, 170], orden: [1050, 105],
 };
 
 export function FlowCanvas({ flow, titles, catLabels, states, selected, onSelect }: Props) {

@@ -10,6 +10,8 @@ describe("formato", () => {
   it("muestra vacíos y números", () => {
     expect(formatCell(null, "es-CO")).toBe("∅");
     expect(formatCell(1234.5, "en-US")).toBe("1,234.5");
+    expect(formatCell(2026, "es-CO")).toBe("2026");
+    expect(formatCell(1000000, "en-US")).toBe("1,000,000");
   });
   it("tiempos legibles", () => {
     expect(formatMs(3.25, "en-US")).toBe("3.3 ms");

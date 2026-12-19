@@ -4,7 +4,11 @@ export const isNumericType = (t: string): boolean => NUMERIC.test(t);
 
 export function formatCell(v: unknown, locale: string): string {
   if (v === null || v === undefined) return "∅";
-  if (typeof v === "number") return v.toLocaleString(locale, { maximumFractionDigits: 2 });
+  if (typeof v === "number") {
+    // Enteros cortos (años, códigos) sin separador de miles.
+    if (Number.isInteger(v) && Math.abs(v) < 10000) return String(v);
+    return v.toLocaleString(locale, { maximumFractionDigits: 2 });
+  }
   if (typeof v === "boolean") return v ? "✓" : "✗";
   return String(v);
 }
