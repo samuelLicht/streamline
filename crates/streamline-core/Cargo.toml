@@ -1,0 +1,16 @@
+[package]
+name = "streamline-core"
+description = "Motor de STREAMLINE: flujos de nodos traducidos a SQL y ejecutados con DuckDB."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+duckdb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/streamline-core", "crates/streamline-poc", "src-tauri"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+authors = ["Samuel Díaz"]
+repository = "https://github.com/samuelLicht/streamline"
+
+[workspace.dependencies]
+duckdb = { version = "=1.20001.0", features = ["bundled", "json", "parquet"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
