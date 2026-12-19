@@ -1,0 +1,48 @@
+/* Dirección "Cuaderno claro" y su versión oscura ajustada a mano.
+   Contraste de texto revisado: todo el texto pasa 4.5:1 sobre sus fondos. */
+:root {
+  --bg: #f6f4ee;
+  --surface: #ffffff;
+  --canvas: #f1eee6;
+  --border: #dcd7cb;
+  --text: #1c1b18;
+  --text-2: #55524a;
+  --muted: #6b675e;
+  --accent: #0f6b5e;
+  --accent-text: #ffffff;
+  --accent-soft: #dcefea;
+  --ok: #2a7033;
+  --warn: #8a5800;
+  --bad: #b3261e;
+  --grid-dot: #d5d0c3;
+  --cat-in: #3b6ea8;
+  --cat-clean: #0f6b5e;
+  --cat-tx: #7a4fa0;
+  --cat-out: #9a5b12;
+  --radius: 8px;
+  --font: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #15171a;
+  --surface: #1d2024;
+  --canvas: #191c1f;
+  --border: #30343a;
+  --text: #eceae4;
+  --text-2: #b6b2a8;
+  --muted: #9a968c;
+  --accent: #5cc2a8;
+  --accent-text: #0b1f1a;
+  --accent-soft: #1f3a33;
+  --ok: #6fcf7f;
+  --warn: #e8b65c;
+  --bad: #ff8a80;
+  --grid-dot: #2a2e33;
+  --cat-in: #7fb2ec;
+  --cat-clean: #5cc2a8;
+  --cat-tx: #c3a3f0;
+  --cat-out: #e8a85c;
+  color-scheme: dark;
+}
