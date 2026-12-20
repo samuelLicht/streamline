@@ -50,3 +50,13 @@ Mismo archivo de 10 millones de filas (505 MB) y 4 GB para DuckDB.
 | 7 · lectura limitada | pasa |
 
 El servidor de GitHub es más lento que un equipo de escritorio, pero confirma la decisión 012: leer el CSV en cada vista previa es lento y las páginas desde una tabla son instantáneas. Compilar DuckDB en Windows sin caché tarda unos 42 minutos.
+
+### 19 de diciembre de 2026 · equipo de escritorio con Windows (Ryzen 5 7600X, 32 GB)
+Instalador del CI, app 0.0.1 en modo oscuro.
+
+| Prueba | Resultado |
+|---|---|
+| 1 · instalar y abrir | funciona; DuckDB 2.0.1 responde |
+| Crear datos de prueba (1 millón de filas) | 335 ms |
+| 3 · vista previa del nodo "Ordenar" (flujo de 6 nodos sobre 1 millón de filas) | 186 ms |
+| Modo oscuro y "El flujo como SQL" | se ven bien |
