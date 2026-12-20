@@ -35,3 +35,18 @@ Archivo de 10 millones de filas (505 MB), DuckDB 2.0.1 con 4 GB de memoria.
 | 7 · lectura limitada | pasa: no lee ni escribe fuera de la lista, y la lista no se puede ampliar |
 
 Conclusión: las vistas previas que leen el CSV cada vez pasan de 1 s en los nodos que necesitan todo el archivo (quitar duplicados). Las páginas desde una tabla del motor tardan unos 12 ms. Por eso el nodo "Leer archivo" va a cargar el archivo una vez en una tabla y las vistas previas van a leer de ahí (decisión 012). Falta medir en Windows (CI y tu equipo).
+
+### 19 de diciembre de 2026 · GitHub Actions windows-latest, compilación release
+Mismo archivo de 10 millones de filas (505 MB) y 4 GB para DuckDB.
+
+| Prueba | Resultado |
+|---|---|
+| 1 · instalador NSIS | STREAMLINE_0.0.1_x64-setup.exe, 12,4 MB (meta: menos de 60 MB) |
+| 2 · contar filas del archivo | 1,65 s |
+| 2 · quitar duplicados, filtrar, agrupar y ordenar | 2,74 s (4,52 s la segunda vez) |
+| 3 · vista previa leyendo directo del CSV | 0,21 s (leer) a 4,46 s (quitar duplicados) |
+| 4 · cargar el archivo en una tabla del motor | 3,03 s |
+| 4 · página de 200 filas desde esa tabla | 4,7 a 5,1 ms |
+| 7 · lectura limitada | pasa |
+
+El servidor de GitHub es más lento que un equipo de escritorio, pero confirma la decisión 012: leer el CSV en cada vista previa es lento y las páginas desde una tabla son instantáneas. Compilar DuckDB en Windows sin caché tarda unos 42 minutos.

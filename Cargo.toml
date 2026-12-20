@@ -17,6 +17,8 @@ thiserror = "2"
 
 [profile.dev.package."*"]
 opt-level = 2
+# Sin información de depuración en dependencias: DuckDB con ella ocupa decenas de GB.
+debug = false
 
 [profile.release]
 lto = "thin"
