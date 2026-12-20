@@ -74,3 +74,5 @@ Mismo archivo de 10 millones de filas, ahora con la prueba 5 (semáforo de calid
 | SQL guardado desde la app, corrido en DuckDB 2.0.1 aparte | mismo resultado que la vista previa |
 
 `SUMMARIZE` calcula cuartiles y desviaciones que el semáforo no usa. Cambiarlo por una consulta propia bajó la revisión de 4 s a 1,1 s (decisión 015, actualizada).
+
+En GitHub Actions windows-latest (release), con el mismo archivo: cargar en tabla 2,3 s, semáforo de calidad 2,0 s, instalador STREAMLINE_0.1.0_x64-setup.exe de 12,45 MB.
