@@ -1,80 +1,131 @@
-import { save } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { ReactFlowProvider } from "@xyflow/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import chartLib from "echarts/dist/echarts.min.js?raw";
 import { DataGrid } from "./components/DataGrid";
 import { FlowCanvas, type NodeState } from "./components/FlowCanvas";
-import { api, inTauri, type EngineInfo, type Flow, type Generated, type Page } from "./lib/api";
-import { formatMs } from "./lib/format";
+import { Inspector } from "./components/Inspector";
+import { NodeSearch } from "./components/NodeSearch";
+import { Palette } from "./components/Palette";
+import { api, inTauri, type Column, type EngineInfo, type Flow, type Loaded, type NodeKind, type Page } from "./lib/api";
+import {
+  addNode, ancestors, connect, defaultKind, descendants, insertAfter, inputOf, isConfigured, removeNode, updateNode, placeAfter,
+  type NodeType, type Pos,
+} from "./lib/flowModel";
+import { formatMs, isNumericType } from "./lib/format";
 import { dicts, localeOf, type Lang } from "./lib/i18n";
+import { friendlyError } from "./lib/errors";
+import { nodeLabel } from "./lib/labels";
 import { buildReport } from "./lib/report";
 
 const DEMO_ROWS = 1_000_000;
 
+/** Corre a la derecha lo que quedó después de un nodo insertado en medio, para que no se tapen. */
+function shiftRight(flow: Flow, id: string, pos: Record<string, Pos>): Record<string, Pos> {
+  const out = { ...pos };
+  for (const d of descendants(flow, id)) if (d !== id && out[d]) out[d] = { x: out[d].x + 220, y: out[d].y };
+  return out;
+}
+const FILE_FILTERS = [{ name: "CSV, JSON, Parquet", extensions: ["csv", "tsv", "txt", "json", "jsonl", "ndjson", "parquet"] }];
+
 export function App() {
-  const [lang, setLang] = useState<Lang>("es");
-  const [theme, setTheme] = useState<"light" | "dark">(
-    window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+  return (
+    <ReactFlowProvider>
+      <Studio />
+    </ReactFlowProvider>
   );
+}
+
+function Studio() {
+  const [lang, setLang] = useState<Lang>("es");
+  const [theme, setTheme] = useState<"light" | "dark">(window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const t = dicts[lang];
   const locale = localeOf(lang);
   const [info, setInfo] = useState<EngineInfo | null>(null);
-  const [data, setData] = useState<Generated | null>(null);
-  const [flow, setFlow] = useState<Flow | null>(null);
+  const [flow, setFlow] = useState<Flow>({ nodes: [], edges: [] });
+  const [positions, setPositions] = useState<Record<string, Pos>>({});
   const [selected, setSelected] = useState<string | null>(null);
-  const [sql, setSql] = useState("");
-  const [preview, setPreview] = useState<{ page: Page; millis: number } | null>(null);
+  const [sources, setSources] = useState<Record<string, Loaded>>({});
   const [states, setStates] = useState<Record<string, NodeState>>({});
+  const [preview, setPreview] = useState<{ page: Page; millis: number; id: string } | null>(null);
+  const [inputCols, setInputCols] = useState<Column[] | null>(null);
+  const [sql, setSql] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pageMs, setPageMs] = useState<number | null>(null);
-  const [total, setTotal] = useState(0);
-  const [tableCols, setTableCols] = useState<Page["columns"]>([]);
   const [view, setView] = useState<"preview" | "table">("preview");
+  const [total, setTotal] = useState<number | null>(null);
+  const [search, setSearch] = useState<{ from: string; screen: { x: number; y: number }; pos: Pos } | null>(null);
+  const seq = useRef(0);
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
-  useEffect(() => {
-    document.documentElement.lang = lang;
-  }, [lang]);
-  useEffect(() => {
-    if (inTauri()) api.engineInfo().then(setInfo).catch((e) => setError(String(e)));
+  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
+  useEffect(() => { if (inTauri()) api.engineInfo().then(setInfo).catch((e) => setError(String(e))); }, []);
+
+  const node = flow.nodes.find((n) => n.id === selected) ?? null;
+  const sourceOf = (n: typeof node) => (n && n.type === "read_file" && n.source ? sources[n.source] : undefined);
+
+  /** Cambia el flujo y marca como "sin ejecutar" lo que depende de lo que cambió. */
+  const change = useCallback((next: Flow, touched: string[]) => {
+    setFlow(next);
+    setStates((s) => {
+      const out = { ...s };
+      for (const id of touched) for (const d of descendants(next, id)) delete out[d];
+      return out;
+    });
   }, []);
 
-  const titles = useMemo<Record<string, [string, string]>>(
-    () =>
-      lang === "es"
-        ? {
-            leer: ["Leer archivo", data ? `ventas_demo · ${data.rows.toLocaleString(locale)}` : "ventas_demo.csv"],
-            dup: ["Quitar duplicados", "por id_pedido"],
-            filtro: ["Filtrar filas", "anio = 2026"],
-            cols: ["Elegir columnas", "ciudad, total → total_cop"],
-            agrupar: ["Agrupar y resumir", "por ciudad"],
-            orden: ["Ordenar", "total_cop ↓"],
-          }
-        : {
-            leer: ["Read file", data ? `ventas_demo · ${data.rows.toLocaleString(locale)}` : "ventas_demo.csv"],
-            dup: ["Remove duplicates", "by id_pedido"],
-            filtro: ["Filter rows", "anio = 2026"],
-            cols: ["Choose columns", "ciudad, total → total_cop"],
-            agrupar: ["Group and summarize", "by ciudad"],
-            orden: ["Sort", "total_cop ↓"],
-          },
-    [lang, data, locale],
-  );
+  // Vista previa, SQL y columnas de entrada del nodo seleccionado.
+  useEffect(() => {
+    if (!selected || !inTauri()) { setSql(""); setInputCols(null); return; }
+    const my = ++seq.current;
+    const timer = setTimeout(async () => {
+      const chain = ancestors(flow, selected);
+      const root = flow.nodes.find((n) => n.id === chain[chain.length - 1]);
+      const inId = inputOf(flow, selected);
+      try {
+        if (inId && ancestors(flow, inId).every((id) => { const n = flow.nodes.find((x) => x.id === id); return n && isConfigured(n); }) && root?.type === "read_file") {
+          const cols = await api.flowColumns(flow, inId);
+          if (my === seq.current) setInputCols(cols);
+        } else if (my === seq.current) setInputCols(null);
+        const ready = root?.type === "read_file" && chain.every((id) => { const n = flow.nodes.find((x) => x.id === id); return n && isConfigured(n); });
+        if (!ready) { if (my === seq.current) { setSql(""); setPreview(null); } return; }
+        const s = await api.flowSql(flow, selected);
+        const r = await api.flowPage(flow, selected, 0, 100);
+        if (my !== seq.current) return;
+        setSql(s);
+        setPreview({ page: r.data, millis: r.millis, id: selected });
+        setStates((st) => ({ ...st, [selected]: "ok" }));
+        setError(null);
+        setTotal(null);
+      } catch (e) {
+        if (my !== seq.current) return;
+        setStates((st) => ({ ...st, [selected]: "error" }));
+        setError(String(e));
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [flow, selected]);
 
-  const generate = async () => {
+  const loadFileInto = async (id: string | null) => {
+    const path = await open({ multiple: false, filters: FILE_FILTERS });
+    if (!path || Array.isArray(path)) return;
     setBusy(true);
     setError(null);
     try {
-      const g = await api.demoGenerate(DEMO_ROWS);
-      setData(g);
-      setFlow(await api.demoFlow(g.path));
-      const first = await api.tablePage(0, 1);
-      setTotal(first.data.total);
-      setTableCols(first.data.page.columns);
-      setNotice(`${t.dataset}: ${g.rows.toLocaleString(locale)} ${t.rows} · ${formatMs(g.millis, locale)}`);
+      const loaded = await api.sourceLoad(path);
+      setSources((s) => ({ ...s, [loaded.source.table]: loaded }));
+      const kind: NodeKind = { type: "read_file", path: loaded.source.path, format: loaded.source.format, source: loaded.source.table };
+      if (id) {
+        change(updateNode(flow, id, kind), [id]);
+        setSelected(id);
+      } else {
+        const r = addNode(flow, "read_file", null);
+        setPositions((p) => ({ ...p, [r.id]: placeAfter(p, null) }));
+        change(updateNode(r.flow, r.id, kind), [r.id]);
+        setSelected(r.id);
+      }
+      setNotice(`${loaded.source.rows.toLocaleString(locale)} ${t.rows} · ${formatMs(loaded.source.millis, locale)}`);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -82,47 +133,99 @@ export function App() {
     }
   };
 
-  const select = useCallback(
-    async (id: string) => {
-      if (!flow) return;
-      setSelected(id);
-      setView("preview");
-      setError(null);
-      try {
-        setSql(await api.flowSql(flow, id));
-        const r = await api.flowPage(flow, id, 0, 100);
-        setPreview({ page: r.data, millis: r.millis });
-        setStates((s) => ({ ...s, [id]: "ok" }));
-      } catch (e) {
-        setStates((s) => ({ ...s, [id]: "error" }));
-        setError(String(e));
-      }
-    },
-    [flow],
-  );
-
-  const runAll = async () => {
-    if (!flow) return;
-    for (const n of flow.nodes) await select(n.id);
-  };
-
-  const exportHtml = async () => {
-    if (!flow) return;
-    const r = await api.flowPage(flow, "orden", 0, 50);
-    const html = buildReport({ title: lang === "es" ? "Ventas por ciudad (datos de prueba)" : "Sales by city (test data)", page: r.data, chartLib, labelCol: 0, valueCol: 2 });
-    const path = await save({ defaultPath: "informe-streamline.html", filters: [{ name: "HTML", extensions: ["html"] }] });
-    if (path) {
-      await api.saveTextFile(path, html);
-      setNotice(`${t.saved} ${path}`);
+  const loadDemo = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const d = await api.demoGenerate(DEMO_ROWS);
+      setSources((s) => ({ ...s, [d.loaded.source.table]: d.loaded }));
+      const f = await api.demoFlow(d.loaded.source.path, d.loaded.source.table);
+      const xs = [0, 220, 440, 660, 880, 1100];
+      const ys = [105, 40, 170, 40, 170, 105];
+      setPositions(Object.fromEntries(f.nodes.map((n, i) => [n.id, { x: xs[i] ?? i * 220, y: ys[i] ?? 60 }])));
+      change(f, f.nodes.map((n) => n.id));
+      setSelected(f.nodes[f.nodes.length - 1]?.id ?? null);
+      setNotice(`${d.loaded.source.rows.toLocaleString(locale)} ${t.rows} · ${formatMs(d.loaded.source.millis, locale)}`);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
     }
   };
 
-  const fetchTable = useCallback(async (offset: number, limit: number) => (await api.tablePage(offset, limit)).data.page.rows, []);
-  const fetchPreview = useCallback(async (offset: number, limit: number) => (preview?.page.rows ?? []).slice(offset, offset + limit), [preview]);
+  const addFromPalette = (ty: NodeType) => {
+    if (ty === "read_file") { void loadFileInto(null); return; }
+    const after = selected;
+    const r = after ? insertAfter(flow, defaultKind(ty), after) : addNode(flow, ty, null);
+    setPositions((p) => shiftRight(r.flow, r.id, { ...p, [r.id]: placeAfter(p, after) }));
+    change(r.flow, [r.id]);
+    setSelected(r.id);
+  };
 
-  if (!inTauri()) {
-    return <div style={{ padding: 32 }}>{t.notInApp}</div>;
-  }
+  const fix = (kind: NodeKind) => {
+    if (!selected) return;
+    const r = insertAfter(flow, kind, selected);
+    setPositions((p) => shiftRight(r.flow, r.id, { ...p, [r.id]: placeAfter(p, selected) }));
+    change(r.flow, [r.id]);
+    setSelected(r.id);
+  };
+
+  const run = async () => {
+    // Ejecuta los nodos uno por uno para encender su semáforo.
+    setError(null);
+    const start = performance.now();
+    let done = 0;
+    for (const n of flow.nodes) {
+      const chain = ancestors(flow, n.id).map((id) => flow.nodes.find((x) => x.id === id)!);
+      if (!chain.every((x) => x && isConfigured(x)) || chain[chain.length - 1]?.type !== "read_file") continue;
+      try {
+        await api.flowPage(flow, n.id, 0, 1);
+        done += 1;
+        setStates((s) => ({ ...s, [n.id]: "ok" }));
+      } catch (e) {
+        setStates((s) => ({ ...s, [n.id]: "error" }));
+        setError(String(e));
+      }
+    }
+    setNotice(`${t.ran} ${done}/${flow.nodes.length} · ${formatMs(performance.now() - start, locale)}`);
+  };
+
+  const copySql = async () => {
+    await navigator.clipboard.writeText(sql);
+    setNotice(t.copied);
+  };
+  const saveSql = async () => {
+    const path = await save({ defaultPath: "flujo-streamline.sql", filters: [{ name: "SQL", extensions: ["sql"] }] });
+    if (path) { await api.saveTextFile(path, sql + "\n"); setNotice(`${t.saved} ${path}`); }
+  };
+
+  const exportHtml = async () => {
+    if (!preview) return;
+    const cols = preview.page.columns;
+    const valueCol = Math.max(0, cols.findIndex((c) => isNumericType(c.data_type)));
+    const labelCol = Math.max(0, cols.findIndex((c, i) => i !== valueCol && !isNumericType(c.data_type)));
+    const title = flow.nodes.find((n) => n.id === preview.id) ? t.node[flow.nodes.find((n) => n.id === preview.id)!.type] : "STREAMLINE";
+    const html = buildReport({ title, page: preview.page, chartLib, labelCol, valueCol });
+    const path = await save({ defaultPath: "informe-streamline.html", filters: [{ name: "HTML", extensions: ["html"] }] });
+    if (path) { await api.saveTextFile(path, html); setNotice(`${t.saved} ${path}`); }
+  };
+
+  const labels = useMemo(
+    () => Object.fromEntries(flow.nodes.map((n) => [n.id, nodeLabel(n, t, n.type === "read_file" && n.source ? sources[n.source]?.source.rows : undefined, locale)])),
+    [flow, t, sources, locale],
+  );
+
+  const fetchPreview = useCallback(async (offset: number, limit: number) => (preview?.page.rows ?? []).slice(offset, offset + limit), [preview]);
+  const fetchAll = useCallback(async (offset: number, limit: number) => (selected ? (await api.flowPage(flow, selected, offset, limit)).data.rows : []), [flow, selected]);
+  useEffect(() => {
+    if (view !== "table" || !selected || !preview) return;
+    api.flowCount(flow, selected).then((r) => setTotal(r.data)).catch((e) => setError(String(e)));
+  }, [view, flow, selected, preview]);
+
+  if (!inTauri()) return <div style={{ padding: 32 }}>{t.notInApp}</div>;
+
+  const empty = flow.nodes.length === 0;
+  const src = sourceOf(node);
 
   return (
     <div className="app">
@@ -131,76 +234,117 @@ export function App() {
         <div className="file">{t.phase}</div>
         <div className="spacer" />
         <button className="btn" onClick={() => setLang(lang === "es" ? "en" : "es")}>{t.language}</button>
-        <button className="btn" onClick={() => setTheme(theme === "light" ? "dark" : "light")} aria-label={t.theme}>
-          {theme === "light" ? t.dark : t.light}
-        </button>
-        <button className="btn" onClick={exportHtml} disabled={!flow}>{t.exportHtml}</button>
-        <button className="btn" onClick={() => window.print()} disabled={!flow}>{t.printPdf}</button>
-        {flow ? (
-          <button className="btn primary" onClick={runAll}>{t.run}</button>
-        ) : (
-          <button className="btn primary" onClick={generate} disabled={busy}>{busy ? t.generating : t.generate}</button>
-        )}
+        <button className="btn" onClick={() => setTheme(theme === "light" ? "dark" : "light")} aria-label={t.theme}>{theme === "light" ? t.dark : t.light}</button>
+        <button className="btn" onClick={exportHtml} disabled={!preview}>{t.exportHtml}</button>
+        <button className="btn" onClick={() => window.print()} disabled={!preview}>{t.printPdf}</button>
+        <button className="btn primary" onClick={run} disabled={empty}>{t.run}</button>
       </header>
 
       <div className="main">
+        <Palette t={t} onAdd={addFromPalette} disabled={empty} />
         <div className="work">
           <div className="canvas">
-            {flow ? (
-              <FlowCanvas flow={flow} titles={titles} catLabels={{ in: t.in, clean: t.clean, tx: t.tx, out: t.out }} states={states} selected={selected} onSelect={select} />
+            {empty ? (
+              <div className="empty">
+                <h1>{t.emptyTitle}</h1>
+                <p>{t.emptyBody}</p>
+                <div className="row-btns">
+                  <button className="btn primary" onClick={() => loadFileInto(null)} disabled={busy}>{busy ? t.generating : t.openFile}</button>
+                  <button className="btn" onClick={loadDemo} disabled={busy}>{t.demo}</button>
+                </div>
+              </div>
             ) : (
-              <div style={{ padding: 24, color: "var(--text-2)" }}>{t.noData}</div>
+              <FlowCanvas
+                flow={flow}
+                positions={positions}
+                labels={labels}
+                catLabels={t.cat}
+                states={states}
+                stateLabels={{ idle: t.stateIdle, ok: t.stateOk, error: t.stateError }}
+                selected={selected}
+                onSelect={setSelected}
+                onMove={(id, pos) => setPositions((p) => ({ ...p, [id]: pos }))}
+                onConnect={(a, b) => change(connect(flow, a, b), [b])}
+                onDelete={(id) => { change(removeNode(flow, id), []); if (selected === id) setSelected(null); }}
+                onDropConnection={(from, screen, pos) => setSearch({ from, screen, pos })}
+              />
+            )}
+            {search && (
+              <NodeSearch
+                t={t}
+                at={search.screen}
+                onClose={() => setSearch(null)}
+                onPick={(ty) => {
+                  const r = addNode(flow, ty, search.from);
+                  setPositions((p) => ({ ...p, [r.id]: search.pos }));
+                  change(r.flow, [r.id]);
+                  setSelected(r.id);
+                  setSearch(null);
+                }}
+              />
             )}
           </div>
           <div className="bottom">
             <section className="panel" aria-label={view === "preview" ? t.preview : t.table}>
-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <div className="panel-head">
                 <button className={`btn${view === "preview" ? " primary" : ""}`} onClick={() => setView("preview")}>{t.preview}</button>
-                <button className={`btn${view === "table" ? " primary" : ""}`} onClick={() => setView("table")} disabled={!data}>{t.table}</button>
+                <button className={`btn${view === "table" ? " primary" : ""}`} onClick={() => setView("table")} disabled={!preview}>{t.table}</button>
                 <span className="spacer" />
                 <span className="meta">
                   {view === "preview" && preview ? `${preview.page.rows.length} ${t.rows} · ${formatMs(preview.millis, locale)}` : null}
-                  {view === "table" && pageMs !== null ? `${total.toLocaleString(locale)} ${t.rows} · ${formatMs(pageMs, locale)}` : null}
+                  {view === "table" && total !== null ? `${total.toLocaleString(locale)} ${t.rows}` : null}
                 </span>
               </div>
-              {view === "preview" ? (
-                preview ? (
+              {preview ? (
+                view === "preview" ? (
                   <DataGrid total={preview.page.rows.length} columns={preview.page.columns} fetchPage={fetchPreview} locale={locale} loadingText={t.loading} />
                 ) : (
-                  <div className="meta">{t.selectNode}</div>
+                  <DataGrid total={total ?? 0} columns={preview.page.columns} fetchPage={fetchAll} locale={locale} loadingText={t.loading} />
                 )
               ) : (
-                <DataGrid total={total} columns={tableCols} fetchPage={fetchTable} locale={locale} loadingText={t.loading} onPageTime={setPageMs} />
+                <div className="meta">{selected ? t.configureNode : t.selectNode}</div>
               )}
             </section>
             <section className="panel" aria-label={t.sql}>
-              <h2>{t.sql}</h2>
+              <div className="panel-head">
+                <h2>{t.sql}</h2>
+                <span className="spacer" />
+                <button className="btn small" onClick={copySql} disabled={!sql}>{t.copySql}</button>
+                <button className="btn small" onClick={saveSql} disabled={!sql}>{t.saveSql}</button>
+              </div>
               <pre className="sql">{sql}</pre>
             </section>
           </div>
         </div>
-        <aside className="side">
-          <div>
-            <div className="label">{t.engine}</div>
-            <dl className="kv">
-              <dt>DuckDB</dt><dd>{info?.duckdb ?? "…"}</dd>
-              <dt>{t.memory}</dt><dd>{info ? `${info.memory_limit_mb.toLocaleString(locale)} MB` : "…"}</dd>
-              <dt>{t.version}</dt><dd>{info?.app ?? "…"}</dd>
-            </dl>
-          </div>
-          {data && (
+        {node ? (
+          <Inspector
+            t={t}
+            locale={locale}
+            node={node}
+            columns={node.type === "read_file" ? (src?.source.columns ?? null) : inputCols}
+            source={src ? { rows: src.source.rows, millis: src.source.millis, profile: src.profile } : undefined}
+            onChange={(k) => change(updateNode(flow, node.id, k), [node.id])}
+            onDelete={() => { change(removeNode(flow, node.id), []); setSelected(null); }}
+            onChooseFile={() => loadFileInto(node.id)}
+            onFix={fix}
+            busy={busy}
+          />
+        ) : (
+          <aside className="side">
             <div>
-              <div className="label">{t.dataset}</div>
+              <div className="label">{t.engine}</div>
               <dl className="kv">
-                <dt>{t.rows}</dt><dd>{data.rows.toLocaleString(locale)}</dd>
-                <dt>MB</dt><dd>{data.megabytes.toLocaleString(locale, { maximumFractionDigits: 0 })}</dd>
+                <dt>DuckDB</dt><dd>{info?.duckdb ?? "…"}</dd>
+                <dt>{t.memory}</dt><dd>{info ? `${info.memory_limit_mb.toLocaleString(locale)} MB` : "…"}</dd>
+                <dt>{t.version}</dt><dd>{info?.app ?? "…"}</dd>
               </dl>
             </div>
-          )}
-          {error && <div className="error" role="alert">{error}</div>}
-        </aside>
+          </aside>
+        )}
       </div>
-      <footer className="status">{notice}</footer>
+      <footer className="status">
+        {error ? <span className="error" role="alert" title={error}>{friendlyError(error, t)}</span> : notice}
+      </footer>
     </div>
   );
 }
