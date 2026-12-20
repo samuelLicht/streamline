@@ -60,3 +60,17 @@ Instalador del CI, app 0.0.1 en modo oscuro.
 | Crear datos de prueba (1 millón de filas) | 335 ms |
 | 3 · vista previa del nodo "Ordenar" (flujo de 6 nodos sobre 1 millón de filas) | 186 ms |
 | Modo oscuro y "El flujo como SQL" | se ven bien |
+
+### 20 de diciembre de 2026 · servidor Linux de 4 núcleos, versión 0.1 (fase 1)
+Mismo archivo de 10 millones de filas, ahora con la prueba 5 (semáforo de calidad).
+
+| Prueba | Resultado |
+|---|---|
+| 4 · cargar el archivo en una tabla del motor | 0,83 s |
+| 4 · página de 200 filas | 6 a 7 ms |
+| 5 · semáforo de calidad, primera versión con `SUMMARIZE` | 4,0 s |
+| 5 · semáforo de calidad, una sola pasada y muestra por bloques | 1,1 s |
+| Datos de ejemplo en la app (1 millón de filas) | se crean y cargan en 0,75 s |
+| SQL guardado desde la app, corrido en DuckDB 2.0.1 aparte | mismo resultado que la vista previa |
+
+`SUMMARIZE` calcula cuartiles y desviaciones que el semáforo no usa. Cambiarlo por una consulta propia bajó la revisión de 4 s a 1,1 s (decisión 015, actualizada).

@@ -14,3 +14,8 @@
 | 010 | 2026-12-19 | Lista de archivos permitidos en DuckDB y motor nuevo al agregar un archivo | DuckDB no deja cambiar la lista una vez cerrado el acceso externo |
 | 011 | 2026-12-19 | CI con acciones de licencia MIT | `actions/cache` en vez de cachés con otras licencias |
 | 012 | 2026-12-19 | "Leer archivo" carga el archivo una vez en una tabla del motor | Vista previa directa del CSV: hasta 1,56 s con 10 M filas; desde una tabla: 12 ms por página (prueba 3 y 4) |
+| 013 | 2026-12-20 | Cada archivo se lee con un motor aparte que solo puede abrir ese archivo y deja una copia Parquet en la carpeta de trabajo; el motor principal la carga en una tabla | Mantiene cerrado el acceso a archivos del motor principal (010) sin tener que reabrirlo, y cumple la 012 |
+| 014 | 2026-12-20 | Dos modos de SQL: el que ve el usuario lee la ruta real del archivo; el que corre la app lee la tabla cargada | "Ver el SQL" se puede copiar y correr en cualquier DuckDB, y la app no relee el archivo |
+| 015 | 2026-12-20 | Semáforo de calidad con una sola consulta (vacíos, mínimo, máximo y valores distintos aproximados por columna) más revisiones de texto sobre una muestra por bloques de unas 200 000 filas | Con 10 M filas tarda 1,1 s; con `SUMMARIZE` tardaba 4 s porque calcula cuartiles que no se usan |
+
+| 016 | 2026-12-20 | Los errores del motor se muestran en palabras simples y el texto técnico queda al pasar el cursor | La app es para gente que no programa; un "Binder Error" no le dice qué arreglar |

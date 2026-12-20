@@ -2,7 +2,14 @@
 
 Limpia, transforma y visualiza datos grandes sin programar. Conectas nodos, ves el resultado al instante y cada flujo se puede leer como SQL. Todo corre en tu equipo, sin internet y gratis.
 
-> Estado: **fase 0** (base y pruebas de concepto). Todavía no es una app para usar a diario.
+> Estado: **versión 0.1** (fase 1 lista). Ya puedes abrir CSV, JSON o Parquet, ver el semáforo de calidad, armar un flujo con 6 nodos (leer, elegir columnas, cambiar tipo, filtrar, quitar duplicados, agrupar y ordenar), ver la vista previa de cada paso y copiar o guardar el flujo como SQL. Siguen Excel, los demás nodos y guardar flujos (fase 2).
+
+## Cómo se usa (0.1)
+1. Abre un archivo o toca **Datos de ejemplo** para crear un millón de ventas inventadas.
+2. Revisa el semáforo de calidad del archivo. Algunos avisos traen un botón **Arreglar** que agrega el nodo que lo corrige.
+3. Agrega nodos desde la lista de la izquierda, o arrastra desde el punto derecho de un nodo hasta un espacio vacío y busca el que quieres.
+4. Configura cada nodo a la derecha. La vista previa y el SQL se actualizan solos.
+5. **Ejecutar flujo** prende el punto de estado de cada nodo: verde si funcionó, rojo si algo falló.
 
 ## Qué va a hacer la versión 1
 - Leer CSV, Excel, JSON y Parquet, aunque tengan millones de filas.
@@ -42,7 +49,7 @@ La primera compilación tarda varios minutos porque compila DuckDB.
 - [Decisiones](docs/DECISIONES.md)
 
 ## English
-STREAMLINE is a local-first desktop app to clean, transform and visualize large datasets without code, using a node editor. Every flow can be read as SQL. Built with Tauri 2, DuckDB 2.0, React 19 and React Flow. Status: phase 0 (foundations and proofs of concept).
+STREAMLINE is a local-first desktop app to clean, transform and visualize large datasets without code, using a node editor. Every flow can be read as SQL. Built with Tauri 2, DuckDB 2.0, React 19 and React Flow. Status: phase 1 (engine and first nodes).
 
 ## Licencia
 MIT © 2026 Samuel Díaz
