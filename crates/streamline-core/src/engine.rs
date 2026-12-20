@@ -24,8 +24,10 @@ pub struct EngineConfig {
     pub temp_dir: Option<PathBuf>,
     /// Hilos de trabajo (`None` = los que tenga el equipo).
     pub threads: Option<u32>,
-    /// Si es `Some`, DuckDB solo puede leer y escribir estas rutas.
+    /// Si es `Some`, DuckDB solo puede leer y escribir estas rutas (y `allowed_dirs`).
     pub allowed_paths: Option<Vec<PathBuf>>,
+    /// Carpetas permitidas cuando el acceso está limitado.
+    pub allowed_dirs: Vec<PathBuf>,
 }
 
 impl Default for EngineConfig {
@@ -35,6 +37,7 @@ impl Default for EngineConfig {
             temp_dir: None,
             threads: None,
             allowed_paths: None,
+            allowed_dirs: Vec::new(),
         }
     }
 }
@@ -58,8 +61,18 @@ pub struct Engine {
     config: EngineConfig,
 }
 
-fn path_text(p: &Path) -> String {
+pub(crate) fn path_text(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
+}
+
+/// Carpeta con barra final, como la espera `allowed_directories`.
+fn dir_text(p: &Path) -> String {
+    let t = path_text(p);
+    if t.ends_with('/') {
+        t
+    } else {
+        format!("{t}/")
+    }
 }
 
 impl Engine {
@@ -84,9 +97,13 @@ impl Engine {
                 .iter()
                 .map(|p| crate::sql::string(&path_text(p)))
                 .collect();
-            let mut dirs: Vec<String> = Vec::new();
+            let mut dirs: Vec<String> = config
+                .allowed_dirs
+                .iter()
+                .map(|d| crate::sql::string(&dir_text(d)))
+                .collect();
             if let Some(dir) = &config.temp_dir {
-                dirs.push(crate::sql::string(&path_text(dir)));
+                dirs.push(crate::sql::string(&dir_text(dir)));
             }
             conn.execute_batch(&format!(
                 "SET allowed_paths = [{}]; SET allowed_directories = [{}]; SET enable_external_access = false;",

@@ -146,6 +146,18 @@ fn medir(args: &[String]) -> Result<(), String> {
         ));
     }
 
+    linea(String::new());
+    linea("## Prueba 5: semáforo de calidad al abrir el archivo".into());
+    let t = Instant::now();
+    let perfil = streamline_core::profile::profile(&e, "vista").map_err(|e| e.to_string())?;
+    let avisos: usize = perfil.columns.iter().map(|c| c.issues.len()).sum();
+    linea(format!(
+        "- Revisar {} columnas: {avisos} avisos, {} filas repetidas, en {:.0} ms",
+        perfil.columns.len(),
+        perfil.duplicate_rows,
+        ms(t)
+    ));
+
     if let Some(s) = salida {
         std::fs::write(&s, &out).map_err(|e| e.to_string())?;
         println!("\nGuardado en {s}");

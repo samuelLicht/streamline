@@ -64,6 +64,31 @@ pub struct SortKey {
     pub descending: bool,
 }
 
+/// Tipo al que convierte el nodo "Cambiar tipo".
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetType {
+    Text,
+    Integer,
+    Decimal,
+    Date,
+    Timestamp,
+    Boolean,
+}
+
+impl TargetType {
+    pub fn sql(self) -> &'static str {
+        match self {
+            TargetType::Text => "VARCHAR",
+            TargetType::Integer => "BIGINT",
+            TargetType::Decimal => "DOUBLE",
+            TargetType::Date => "DATE",
+            TargetType::Timestamp => "TIMESTAMP",
+            TargetType::Boolean => "BOOLEAN",
+        }
+    }
+}
+
 /// Lo que hace un nodo. Los nombres coinciden con los del plan de la v1.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -71,6 +96,17 @@ pub enum NodeKind {
     ReadFile {
         path: String,
         format: FileFormat,
+        /// Tabla del motor donde la app cargó el archivo. El SQL que ve el
+        /// usuario sigue leyendo la ruta real, así se puede correr tal cual.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+    },
+    ChangeType {
+        column: String,
+        to: TargetType,
+        /// Formato para leer fechas escritas como texto, por ejemplo `%d/%m/%Y`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<String>,
     },
     SelectColumns {
         columns: Vec<ColumnPick>,
@@ -127,9 +163,23 @@ pub enum FlowError {
     Invalid(String, String),
 }
 
+/// Para quién se escribe el SQL.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mode {
+    /// SQL legible que lee los archivos reales: el que ve y copia el usuario.
+    Display,
+    /// SQL que corre la app: lee las tablas donde ya cargó cada archivo.
+    Execute,
+}
+
 impl Flow {
-    /// SQL que devuelve el resultado del nodo `target`.
+    /// SQL legible del nodo `target` (el de "Ver el SQL").
     pub fn compile(&self, target: &str) -> Result<String, FlowError> {
+        self.compile_mode(target, Mode::Display)
+    }
+
+    /// SQL del nodo `target` en el modo pedido.
+    pub fn compile_mode(&self, target: &str, mode: Mode) -> Result<String, FlowError> {
         let by_id: HashMap<&str, &Node> = self.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
         if !by_id.contains_key(target) {
             return Err(FlowError::UnknownNode(target.into()));
@@ -181,7 +231,7 @@ impl Flow {
         for id in &order {
             let node = by_id[id];
             let ins = inputs.get(id).cloned().unwrap_or_default();
-            let body = node_sql(node, &ins)?;
+            let body = node_sql(node, &ins, mode)?;
             ctes.push(format!("{} AS (\n  {}\n)", cte_name(id), body));
         }
         Ok(format!(
@@ -215,12 +265,19 @@ fn single_input<'a>(node: &Node, ins: &[&'a str]) -> Result<&'a str, FlowError> 
     }
 }
 
-fn node_sql(node: &Node, ins: &[&str]) -> Result<String, FlowError> {
+fn node_sql(node: &Node, ins: &[&str], mode: Mode) -> Result<String, FlowError> {
     let invalid = |msg: &str| FlowError::Invalid(node.id.clone(), msg.into());
     Ok(match &node.kind {
-        NodeKind::ReadFile { path, format } => {
+        NodeKind::ReadFile {
+            path,
+            format,
+            source,
+        } => {
             if !ins.is_empty() {
                 return Err(FlowError::TooManyInputs(node.id.clone()));
+            }
+            if let (Mode::Execute, Some(table)) = (mode, source) {
+                return Ok(format!("SELECT * FROM {}", ident(table)));
             }
             if path.trim().is_empty() {
                 return Err(invalid("falta el archivo"));
@@ -231,6 +288,30 @@ fn node_sql(node: &Node, ins: &[&str]) -> Result<String, FlowError> {
                 FileFormat::Json => "read_json",
             };
             format!("SELECT * FROM {f}({})", string(path))
+        }
+        NodeKind::ChangeType { column, to, format } => {
+            let src = cte_name(single_input(node, ins)?);
+            if column.trim().is_empty() {
+                return Err(invalid("elige una columna"));
+            }
+            let col = ident(column);
+            let expr = match (to, format) {
+                (TargetType::Date, Some(f)) if !f.trim().is_empty() => {
+                    format!(
+                        "CAST(try_strptime(CAST({col} AS VARCHAR), {}) AS DATE)",
+                        string(f)
+                    )
+                }
+                (TargetType::Timestamp, Some(f)) if !f.trim().is_empty() => {
+                    format!("try_strptime(CAST({col} AS VARCHAR), {})", string(f))
+                }
+                (TargetType::Decimal, _) | (TargetType::Integer, _) => {
+                    // Acepta "1.234,5" y "1,234.5" quitando espacios.
+                    format!("TRY_CAST(trim(CAST({col} AS VARCHAR)) AS {})", to.sql())
+                }
+                _ => format!("TRY_CAST({col} AS {})", to.sql()),
+            };
+            format!("SELECT * REPLACE ({expr} AS {col}) FROM {src}")
         }
         NodeKind::SelectColumns { columns } => {
             let src = cte_name(single_input(node, ins)?);
@@ -400,6 +481,42 @@ mod tests {
             g.compile("filtro"),
             Err(FlowError::MissingInput("filtro".into()))
         );
+    }
+
+    #[test]
+    fn modo_ejecucion_lee_la_tabla_cargada() {
+        let mut f = demo("ventas.csv");
+        if let NodeKind::ReadFile { source, .. } = &mut f.nodes[0].kind {
+            *source = Some("src_1".into());
+        }
+        assert!(f
+            .compile("leer")
+            .unwrap()
+            .contains("read_csv('ventas.csv')"));
+        let exec = f.compile_mode("leer", Mode::Execute).unwrap();
+        assert!(exec.contains("SELECT * FROM \"src_1\""));
+        assert!(!exec.contains("read_csv"));
+    }
+
+    #[test]
+    fn cambiar_tipo_usa_try_cast() {
+        let mut f = demo("ventas.csv");
+        f.nodes.push(Node {
+            id: "tipo".into(),
+            kind: NodeKind::ChangeType {
+                column: "total".into(),
+                to: TargetType::Decimal,
+                format: None,
+            },
+        });
+        f.edges.push(Edge {
+            from: "leer".into(),
+            to: "tipo".into(),
+        });
+        let sql = f.compile("tipo").unwrap();
+        assert!(sql.contains(
+            "SELECT * REPLACE (TRY_CAST(trim(CAST(\"total\" AS VARCHAR)) AS DOUBLE) AS \"total\")"
+        ));
     }
 
     #[test]
