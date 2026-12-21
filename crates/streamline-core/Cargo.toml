@@ -7,7 +7,9 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+calamine = { version = "0.40", default-features = false, features = ["chrono"] }
 duckdb.workspace = true
+rust_xlsxwriter = { version = "0.106", default-features = false, features = ["constant_memory"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

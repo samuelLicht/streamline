@@ -15,6 +15,7 @@ pub enum FileFormat {
     Csv,
     Parquet,
     Json,
+    Excel,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -89,6 +90,66 @@ impl TargetType {
     }
 }
 
+/// Qué hace "Manejar vacíos" con las celdas vacías de una columna.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum FillStrategy {
+    /// Pone un valor fijo.
+    Value,
+    /// Pone el promedio de la columna.
+    Mean,
+    /// Pone la mediana de la columna.
+    Median,
+    /// Pone el valor que más se repite.
+    MostCommon,
+    /// Quita las filas donde la columna está vacía.
+    DropRows,
+}
+
+/// Arreglos de "Limpiar texto". Se aplican en el orden de la lista.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum TextOp {
+    Trim,
+    CollapseSpaces,
+    Lower,
+    Upper,
+    Title,
+    RemoveAccents,
+    EmptyToNull,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinKind {
+    /// Solo las filas que están en las dos tablas.
+    Inner,
+    /// Todas las filas de la tabla principal.
+    Left,
+    /// Todas las filas de las dos tablas.
+    Full,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    Csv,
+    Parquet,
+    Json,
+    Excel,
+}
+
+impl ExportFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            ExportFormat::Csv => "csv",
+            ExportFormat::Parquet => "parquet",
+            ExportFormat::Json => "json",
+            ExportFormat::Excel => "xlsx",
+        }
+    }
+}
+
 /// Lo que hace un nodo. Los nombres coinciden con los del plan de la v1.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -100,6 +161,9 @@ pub enum NodeKind {
         /// usuario sigue leyendo la ruta real, así se puede correr tal cual.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<String>,
+        /// Hoja de un Excel. Vacía es la primera.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sheet: Option<String>,
     },
     ChangeType {
         column: String,
@@ -128,6 +192,37 @@ pub enum NodeKind {
     Sort {
         keys: Vec<SortKey>,
     },
+    FillNulls {
+        column: String,
+        strategy: FillStrategy,
+        #[serde(default)]
+        value: Option<Value>,
+    },
+    CleanText {
+        column: String,
+        ops: Vec<TextOp>,
+    },
+    /// Columna calculada con una fórmula.
+    Formula {
+        name: String,
+        expr: String,
+        /// La interfaz lo marca cuando `name` ya existe: así la reemplaza.
+        #[serde(default)]
+        replace: bool,
+    },
+    /// Une dos tablas por una columna. La entrada "left" es la principal.
+    Join {
+        kind: JoinKind,
+        left_on: String,
+        right_on: String,
+    },
+    /// Pone una tabla debajo de otra, juntando las columnas por nombre.
+    Union {},
+    /// Guarda el resultado en un archivo.
+    Export {
+        path: String,
+        format: ExportFormat,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -141,6 +236,9 @@ pub struct Node {
 pub struct Edge {
     pub from: String,
     pub to: String,
+    /// Entrada del nodo destino: "left" o "right" en "Unir tablas".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -185,6 +283,7 @@ impl Flow {
             return Err(FlowError::UnknownNode(target.into()));
         }
         let mut inputs: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut ports: HashMap<(&str, &str), &str> = HashMap::new();
         for e in &self.edges {
             if !by_id.contains_key(e.from.as_str()) {
                 return Err(FlowError::UnknownNode(e.from.clone()));
@@ -196,6 +295,9 @@ impl Flow {
                 .entry(e.to.as_str())
                 .or_default()
                 .push(e.from.as_str());
+            if let Some(p) = &e.port {
+                ports.insert((e.to.as_str(), e.from.as_str()), p.as_str());
+            }
         }
 
         // Orden: los ancestros de target, de la fuente al destino.
@@ -230,7 +332,13 @@ impl Flow {
         let mut ctes = Vec::new();
         for id in &order {
             let node = by_id[id];
-            let ins = inputs.get(id).cloned().unwrap_or_default();
+            let mut ins = inputs.get(id).cloned().unwrap_or_default();
+            // "left" va primero; las entradas sin puerto quedan en su orden.
+            ins.sort_by_key(|i| match ports.get(&(*id, *i)).copied() {
+                Some("left") => 0,
+                Some("right") => 2,
+                _ => 1,
+            });
             let body = node_sql(node, &ins, mode)?;
             ctes.push(format!("{} AS (\n  {}\n)", cte_name(id), body));
         }
@@ -238,6 +346,38 @@ impl Flow {
             "WITH\n{}\nSELECT * FROM {}",
             ctes.join(",\n"),
             cte_name(target)
+        ))
+    }
+}
+
+impl Flow {
+    /// SQL completo de un nodo "Guardar archivo": `COPY (consulta) TO 'ruta'`.
+    /// Es lo que ve el usuario; la app guarda el archivo por su cuenta.
+    pub fn export_sql(&self, target: &str) -> Result<String, FlowError> {
+        let node = self
+            .nodes
+            .iter()
+            .find(|n| n.id == target)
+            .ok_or_else(|| FlowError::UnknownNode(target.into()))?;
+        let NodeKind::Export { path, format } = &node.kind else {
+            return self.compile(target);
+        };
+        let query = self.compile(target)?;
+        let options = match format {
+            ExportFormat::Csv => "FORMAT csv, HEADER",
+            ExportFormat::Parquet => "FORMAT parquet",
+            ExportFormat::Json => "FORMAT json, ARRAY true",
+            ExportFormat::Excel => "FORMAT xlsx, HEADER true",
+        };
+        let note = if *format == ExportFormat::Excel {
+            "-- Excel en DuckDB necesita antes: INSTALL excel; LOAD excel;\n"
+        } else {
+            ""
+        };
+        let indented = query.replace('\n', "\n  ");
+        Ok(format!(
+            "{note}COPY (\n  {indented}\n) TO {} ({options})",
+            string(path)
         ))
     }
 }
@@ -272,6 +412,7 @@ fn node_sql(node: &Node, ins: &[&str], mode: Mode) -> Result<String, FlowError> 
             path,
             format,
             source,
+            sheet,
         } => {
             if !ins.is_empty() {
                 return Err(FlowError::TooManyInputs(node.id.clone()));
@@ -286,6 +427,16 @@ fn node_sql(node: &Node, ins: &[&str], mode: Mode) -> Result<String, FlowError> 
                 FileFormat::Csv => "read_csv",
                 FileFormat::Parquet => "read_parquet",
                 FileFormat::Json => "read_json",
+                FileFormat::Excel => {
+                    let sheet = match sheet {
+                        Some(s) if !s.trim().is_empty() => format!(", sheet = {}", string(s)),
+                        _ => String::new(),
+                    };
+                    return Ok(format!(
+                        "SELECT * FROM read_xlsx({}{sheet}, header = true)",
+                        string(path)
+                    ));
+                }
             };
             format!("SELECT * FROM {f}({})", string(path))
         }
@@ -416,6 +567,116 @@ fn node_sql(node: &Node, ins: &[&str], mode: Mode) -> Result<String, FlowError> 
                 .collect();
             format!("SELECT * FROM {src} ORDER BY {}", k.join(", "))
         }
+        NodeKind::FillNulls {
+            column,
+            strategy,
+            value,
+        } => {
+            let src = cte_name(single_input(node, ins)?);
+            if column.trim().is_empty() {
+                return Err(invalid("elige una columna"));
+            }
+            let col = ident(column);
+            let fill = match strategy {
+                FillStrategy::DropRows => {
+                    return Ok(format!("SELECT * FROM {src} WHERE {col} IS NOT NULL"))
+                }
+                FillStrategy::Value => {
+                    literal(value.as_ref().ok_or_else(|| invalid("falta el valor"))?)
+                }
+                FillStrategy::Mean => format!("avg({col}) OVER ()"),
+                FillStrategy::Median => format!("median({col}) OVER ()"),
+                FillStrategy::MostCommon => format!("mode({col}) OVER ()"),
+            };
+            format!("SELECT * REPLACE (coalesce({col}, {fill}) AS {col}) FROM {src}")
+        }
+        NodeKind::CleanText { column, ops } => {
+            let src = cte_name(single_input(node, ins)?);
+            if column.trim().is_empty() {
+                return Err(invalid("elige una columna"));
+            }
+            if ops.is_empty() {
+                return Err(invalid("elige al menos un arreglo"));
+            }
+            let col = ident(column);
+            let mut e = format!("CAST({col} AS VARCHAR)");
+            for op in ops {
+                e = match op {
+                    TextOp::Trim => format!("trim({e})"),
+                    TextOp::CollapseSpaces => format!("regexp_replace({e}, '\\s+', ' ', 'g')"),
+                    TextOp::Lower => format!("lower({e})"),
+                    TextOp::Upper => format!("upper({e})"),
+                    TextOp::Title => format!(
+                        "list_reduce(list_transform(string_split(lower({e}), ' '), lambda w: upper(w[1]) || w[2:]), lambda a, b: a || ' ' || b)"
+                    ),
+                    TextOp::RemoveAccents => format!("strip_accents({e})"),
+                    TextOp::EmptyToNull => format!("nullif({e}, '')"),
+                };
+            }
+            format!("SELECT * REPLACE ({e} AS {col}) FROM {src}")
+        }
+        NodeKind::Formula {
+            name,
+            expr,
+            replace,
+        } => {
+            let src = cte_name(single_input(node, ins)?);
+            if name.trim().is_empty() {
+                return Err(invalid("ponle nombre a la columna"));
+            }
+            let e = crate::formula::to_sql(expr, None)
+                .map_err(|e| invalid(&format!("la fórmula tiene un error ({})", e.code)))?;
+            // La fórmula original queda como comentario para quien lea el SQL.
+            let note = format!("/* {} */ ", expr.replace("*/", "* /").replace('\n', " "));
+            let col = ident(name);
+            if *replace {
+                format!("SELECT * REPLACE ({note}{e} AS {col}) FROM {src}")
+            } else {
+                format!("SELECT *, {note}{e} AS {col} FROM {src}")
+            }
+        }
+        NodeKind::Join {
+            kind,
+            left_on,
+            right_on,
+        } => {
+            let (l, r) = match ins {
+                [l, r] => (cte_name(l), cte_name(r)),
+                [] | [_] => return Err(FlowError::MissingInput(node.id.clone())),
+                _ => return Err(FlowError::TooManyInputs(node.id.clone())),
+            };
+            if left_on.trim().is_empty() || right_on.trim().is_empty() {
+                return Err(invalid("elige la columna de cada tabla"));
+            }
+            let j = match kind {
+                JoinKind::Inner => "JOIN",
+                JoinKind::Left => "LEFT JOIN",
+                JoinKind::Full => "FULL JOIN",
+            };
+            // Si las columnas se llaman igual, la de la derecha no se repite.
+            let right_cols = if left_on == right_on && *kind != JoinKind::Full {
+                format!("b.* EXCLUDE ({})", ident(right_on))
+            } else {
+                "b.*".into()
+            };
+            format!(
+                "SELECT a.*, {right_cols} FROM {l} AS a {j} {r} AS b ON a.{} = b.{}",
+                ident(left_on),
+                ident(right_on)
+            )
+        }
+        NodeKind::Union {} => {
+            if ins.len() < 2 {
+                return Err(FlowError::MissingInput(node.id.clone()));
+            }
+            let parts: Vec<String> = ins
+                .iter()
+                .map(|i| format!("SELECT * FROM {}", cte_name(i)))
+                .collect();
+            parts.join(" UNION ALL BY NAME ")
+        }
+        // La ruta se revisa al guardar; la vista previa muestra lo que se va a guardar.
+        NodeKind::Export { .. } => format!("SELECT * FROM {}", cte_name(single_input(node, ins)?)),
     })
 }
 
@@ -470,6 +731,7 @@ mod tests {
         f.edges.push(Edge {
             from: "orden".into(),
             to: "leer".into(),
+            port: None,
         });
         assert!(matches!(
             f.compile("orden"),
@@ -512,6 +774,7 @@ mod tests {
         f.edges.push(Edge {
             from: "leer".into(),
             to: "tipo".into(),
+            port: None,
         });
         let sql = f.compile("tipo").unwrap();
         assert!(sql.contains(
@@ -528,6 +791,7 @@ mod tests {
 
 #[cfg(test)]
 mod engine_tests {
+    use super::{Flow, Mode};
     use crate::{demo, Engine, EngineConfig};
 
     #[test]
@@ -557,5 +821,112 @@ mod engine_tests {
                 .collect::<Vec<_>>(),
             ["ciudad", "pedidos", "total_cop"]
         );
+    }
+
+    /// Corre un flujo de prueba en un motor en memoria y devuelve sus filas.
+    fn run(flow: &Flow, target: &str) -> Vec<Vec<serde_json::Value>> {
+        let e = crate::Engine::open(crate::EngineConfig::default()).unwrap();
+        e.execute(
+            "CREATE TABLE clientes AS SELECT * FROM (VALUES
+                (1, '  ana   pérez ', 'Tunja', 100),
+                (2, 'LUIS GÓMEZ', NULL, NULL),
+                (3, '', 'Bogotá', 300)
+             ) v(id, nombre, ciudad, monto);
+             CREATE TABLE ciudades AS SELECT * FROM (VALUES
+                ('Tunja', 'Boyacá'), ('Bogotá', 'Cundinamarca')
+             ) v(ciudad, depto);",
+        )
+        .unwrap();
+        let sql = flow.compile_mode(target, Mode::Execute).unwrap();
+        e.page(&sql, 0, 100).unwrap().rows
+    }
+
+    fn flow_of(nodes: serde_json::Value, edges: serde_json::Value) -> Flow {
+        let mut all = vec![
+            serde_json::json!({"id": "c", "type": "read_file", "path": "clientes.csv", "format": "csv", "source": "clientes"}),
+            serde_json::json!({"id": "d", "type": "read_file", "path": "ciudades.xlsx", "format": "excel", "source": "ciudades", "sheet": "Hoja1"}),
+        ];
+        all.extend(nodes.as_array().unwrap().iter().cloned());
+        serde_json::from_value(serde_json::json!({"nodes": all, "edges": edges})).unwrap()
+    }
+
+    #[test]
+    fn manejar_vacios() {
+        let f = flow_of(
+            serde_json::json!([
+                {"id": "v", "type": "fill_nulls", "column": "monto", "strategy": "mean"},
+                {"id": "x", "type": "fill_nulls", "column": "ciudad", "strategy": "value", "value": "Sin ciudad"},
+                {"id": "q", "type": "fill_nulls", "column": "ciudad", "strategy": "drop_rows"}
+            ]),
+            serde_json::json!([{"from": "c", "to": "v"}, {"from": "v", "to": "x"}, {"from": "c", "to": "q"}]),
+        );
+        let rows = run(&f, "x");
+        assert_eq!(rows[1][2], serde_json::json!("Sin ciudad"));
+        assert_eq!(rows[1][3], serde_json::json!(200.0));
+        assert_eq!(run(&f, "q").len(), 2);
+    }
+
+    #[test]
+    fn limpiar_texto() {
+        let f = flow_of(
+            serde_json::json!([
+                {"id": "t", "type": "clean_text", "column": "nombre",
+                 "ops": ["trim", "collapse_spaces", "title", "remove_accents", "empty_to_null"]}
+            ]),
+            serde_json::json!([{"from": "c", "to": "t"}]),
+        );
+        let rows = run(&f, "t");
+        assert_eq!(rows[0][1], serde_json::json!("Ana Perez"));
+        assert_eq!(rows[1][1], serde_json::json!("Luis Gomez"));
+        assert_eq!(rows[2][1], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn formula_nueva_y_reemplazo() {
+        let f = flow_of(
+            serde_json::json!([
+                {"id": "f", "type": "formula", "name": "con_iva", "expr": "REDONDEAR(SI_VACIO([monto], 0) * 1.19, 1)"},
+                {"id": "g", "type": "formula", "name": "monto", "expr": "[monto] * 2", "replace": true}
+            ]),
+            serde_json::json!([{"from": "c", "to": "f"}, {"from": "f", "to": "g"}]),
+        );
+        let sql = f.compile("f").unwrap();
+        assert!(sql.contains("/* REDONDEAR(SI_VACIO([monto], 0) * 1.19, 1) */"));
+        let rows = run(&f, "g");
+        assert_eq!(rows[0][3], serde_json::json!(200));
+        assert_eq!(rows[0][4], serde_json::json!(119.0));
+    }
+
+    #[test]
+    fn unir_y_apilar() {
+        let f = flow_of(
+            serde_json::json!([
+                {"id": "j", "type": "join", "kind": "left", "left_on": "ciudad", "right_on": "ciudad"},
+                {"id": "u", "type": "union"}
+            ]),
+            serde_json::json!([
+                {"from": "d", "to": "j", "port": "right"}, {"from": "c", "to": "j", "port": "left"},
+                {"from": "c", "to": "u"}, {"from": "d", "to": "u"}
+            ]),
+        );
+        let sql = f.compile("j").unwrap();
+        assert!(sql.contains("FROM \"n_c\" AS a LEFT JOIN \"n_d\" AS b"));
+        assert!(sql.contains("read_xlsx('ciudades.xlsx', sheet = 'Hoja1', header = true)"));
+        let rows = run(&f, "j");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].len(), 5, "la columna ciudad no se repite");
+        let rows = run(&f, "u");
+        assert_eq!(rows.len(), 5);
+    }
+
+    #[test]
+    fn guardar_archivo_muestra_copy() {
+        let f = flow_of(
+            serde_json::json!([{"id": "s", "type": "export", "path": "C:/datos/salida.csv", "format": "csv"}]),
+            serde_json::json!([{"from": "c", "to": "s"}]),
+        );
+        let sql = f.export_sql("s").unwrap();
+        assert!(sql.starts_with("COPY (\n  WITH"));
+        assert!(sql.ends_with(") TO 'C:/datos/salida.csv' (FORMAT csv, HEADER)"));
     }
 }

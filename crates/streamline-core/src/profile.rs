@@ -6,7 +6,7 @@
 //! revisiones de texto se hacen sobre una muestra.
 
 use crate::engine::{Engine, EngineError};
-use crate::flow::{NodeKind, TargetType};
+use crate::flow::{NodeKind, TargetType, TextOp};
 use crate::sql::ident;
 use serde::Serialize;
 
@@ -215,7 +215,10 @@ pub fn profile(engine: &Engine, table: &str) -> Result<Profile, EngineError> {
                     level: Level::Warn,
                     count: spaces as u64,
                     sampled,
-                    fix: None,
+                    fix: Some(NodeKind::CleanText {
+                        column: c.name.clone(),
+                        ops: vec![TextOp::Trim, TextOp::CollapseSpaces],
+                    }),
                 });
             }
         }
