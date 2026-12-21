@@ -32,3 +32,22 @@ describe("archivo de flujo", () => {
     expect(parseFlowFile(text)!.flow.edges).toEqual([]);
   });
 });
+
+describe("tablero en el archivo", () => {
+  it("guarda y lee el tablero, y descarta gráficos de nodos que no existen", () => {
+    const dash = {
+      charts: [
+        { id: "g1", kind: "bar" as const, node: "j", title: "", x: "ciudad", y: null, agg: "count" as const, size: 2 as const },
+        { id: "g2", kind: "kpi" as const, node: "borrado", title: "", agg: "count" as const, size: 1 as const },
+      ],
+      filters: [{ column: "ciudad", values: ["Tunja"], from_chart: "g1" }],
+    };
+    const back = parseFlowFile(serializeFlow(flow, {}, dash))!;
+    expect(back.dashboard.charts.map((c) => c.id)).toEqual(["g1"]);
+    expect(back.dashboard.filters).toEqual(dash.filters);
+  });
+  it("un flujo sin tablero abre con el tablero vacío", () => {
+    const text = JSON.stringify({ app: "streamline", version: 1, flow: { nodes: [], edges: [] } });
+    expect(parseFlowFile(text)!.dashboard).toEqual({ charts: [], filters: [] });
+  });
+});

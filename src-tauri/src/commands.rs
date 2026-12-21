@@ -2,6 +2,7 @@ use crate::AppState;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Instant;
+use streamline_core::chart::{chart_sql, ChartSpec, DashFilter};
 use streamline_core::engine::Column;
 use streamline_core::export::{export, Exported};
 use streamline_core::formula::{self, FormulaError};
@@ -292,4 +293,29 @@ pub fn flow_file_open(path: String) -> R<String> {
         return Err("el archivo es demasiado grande para ser un flujo".into());
     }
     std::fs::read_to_string(&p).map_err(err)
+}
+
+/// Datos de un gráfico del tablero, ya agrupados o muestreados por el motor.
+#[tauri::command]
+pub fn chart_data(
+    flow: Flow,
+    spec: ChartSpec,
+    filters: Vec<DashFilter>,
+    state: State<AppState>,
+) -> R<Timed<Page>> {
+    let node_sql = exec_sql(&flow, &spec.node, &state)?;
+    let e = state.engine.lock().map_err(err)?;
+    let columns: Vec<String> = e
+        .describe(&node_sql)
+        .map_err(err)?
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
+    let sql = chart_sql(&node_sql, &spec, &filters, &columns)?;
+    let t = Instant::now();
+    let data = e.page(&sql, 0, 2000).map_err(err)?;
+    Ok(Timed {
+        data,
+        millis: t.elapsed().as_secs_f64() * 1000.0,
+    })
 }

@@ -7,6 +7,9 @@ import { FlowCanvas, type NodeState } from "./components/FlowCanvas";
 import { Inspector } from "./components/Inspector";
 import { NodeSearch } from "./components/NodeSearch";
 import { Palette } from "./components/Palette";
+import { ChartInspector } from "./components/ChartInspector";
+import { Dashboard } from "./components/Dashboard";
+import { demoDashboard, emptyDashboard, moveChart, newChartId, pruneDashboard, suggestChart, toggleFilter, type Dashboard as Dash } from "./lib/dashboard";
 import { api, inTauri, type Column, type EngineInfo, type ExportFormat, type Flow, type FunctionInfo, type Loaded, type NodeKind, type Page } from "./lib/api";
 import {
   addNode, connect, defaultKind, descendants, insertAfter, inputAt, inputOf, inputsOf, isReady, removeNode, updateNode, placeAfter,
@@ -61,6 +64,10 @@ function Studio() {
   const [total, setTotal] = useState<number | null>(null);
   const [search, setSearch] = useState<{ from: string; screen: { x: number; y: number }; pos: Pos } | null>(null);
   const seq = useRef(0);
+  const [screen, setScreen] = useState<"flow" | "dashboard">("flow");
+  const [dash, setDash] = useState<Dash>(emptyDashboard());
+  const [chartSel, setChartSel] = useState<string | null>(null);
+  const [chartCols, setChartCols] = useState<Column[] | null>(null);
 
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
@@ -154,6 +161,8 @@ function Studio() {
       setPositions(Object.fromEntries(f.nodes.map((n, i) => [n.id, { x: xs[i] ?? i * 220, y: ys[i] ?? 60 }])));
       change(f, f.nodes.map((n) => n.id));
       setSelected(f.nodes[f.nodes.length - 1]?.id ?? null);
+      // El tablero de ejemplo usa las ventas de 2026 (nodo "filtro").
+      if (f.nodes.some((n) => n.id === "filtro")) { setDash(demoDashboard("filtro")); setChartSel(null); }
       setNotice(`${d.loaded.source.rows.toLocaleString(locale)} ${t.rows} · ${formatMs(d.loaded.source.millis, locale)}`);
     } catch (e) {
       setError(String(e));
@@ -246,7 +255,7 @@ function Studio() {
     if (!path) return;
     const file = path.toLowerCase().endsWith(".streamline") ? path : `${path}.streamline`;
     try {
-      await api.saveTextFile(file, serializeFlow(flow, positions));
+      await api.saveTextFile(file, serializeFlow(flow, positions, dash));
       setNotice(`${t.flowSaved} ${file}`);
     } catch (e) { setError(String(e)); }
   };
@@ -273,6 +282,8 @@ function Studio() {
         }
       }
       setPositions(parsed.positions);
+      setDash(parsed.dashboard);
+      setChartSel(null);
       setStates({});
       setPreview(null);
       setFlow(next);
@@ -298,6 +309,33 @@ function Studio() {
     api.flowCount(flow, selected).then((r) => setTotal(r.data)).catch((e) => setError(String(e)));
   }, [view, flow, selected, preview]);
 
+  // Tablero: qué nodos tienen datos, columnas del gráfico elegido y limpieza al borrar nodos.
+  const readyNodes = useMemo(() => new Set(flow.nodes.filter((n) => isReady(flow, n.id)).map((n) => n.id)), [flow]);
+  const chartNodes = useMemo(
+    () => flow.nodes.filter((n) => readyNodes.has(n.id)).map((n) => ({ id: n.id, label: `${labels[n.id]?.[0] ?? n.type} · ${labels[n.id]?.[1] ?? ""}` })),
+    [flow, readyNodes, labels],
+  );
+  const selChart = dash.charts.find((c) => c.id === chartSel) ?? null;
+  useEffect(() => { setDash((d) => pruneDashboard(d, new Set(flow.nodes.map((n) => n.id)))); }, [flow]);
+  useEffect(() => {
+    if (!selChart || !readyNodes.has(selChart.node)) { setChartCols(null); return; }
+    let live = true;
+    api.flowColumns(flow, selChart.node).then((c) => live && setChartCols(c)).catch(() => live && setChartCols(null));
+    return () => { live = false; };
+  }, [flow, selChart?.node, readyNodes]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const addChart = async () => {
+    // Usa el nodo elegido en el flujo si tiene datos; si no, el último que tenga.
+    const node = selected && readyNodes.has(selected) ? selected : [...readyNodes].pop();
+    if (!node) return;
+    try {
+      const cols = await api.flowColumns(flow, node);
+      const id = newChartId(dash);
+      setDash((d) => ({ ...d, charts: [...d.charts, suggestChart("bar", node, cols, id)] }));
+      setChartSel(id);
+    } catch (e) { setError(String(e)); }
+  };
+
   if (!inTauri()) return <div style={{ padding: 32 }}>{t.notInApp}</div>;
 
   const empty = flow.nodes.length === 0;
@@ -308,6 +346,10 @@ function Studio() {
       <header className="topbar">
         <div className="brand">STREAMLINE</div>
         <div className="file">{t.phaseLabel}</div>
+        <div className="seg" role="tablist" aria-label={t.views.flow}>
+          <button role="tab" aria-selected={screen === "flow"} className={screen === "flow" ? "on" : ""} onClick={() => setScreen("flow")}>{t.views.flow}</button>
+          <button role="tab" aria-selected={screen === "dashboard"} className={screen === "dashboard" ? "on" : ""} onClick={() => setScreen("dashboard")}>{t.views.dashboard}</button>
+        </div>
         <div className="spacer" />
         <button className="btn" onClick={openFlow} disabled={busy}>{t.openFlow}</button>
         <button className="btn" onClick={saveFlow} disabled={empty}>{t.saveFlow}</button>
@@ -318,103 +360,143 @@ function Studio() {
         <button className="btn primary" onClick={run} disabled={empty}>{t.run}</button>
       </header>
 
+      {screen === "flow" ? (
       <div className="main">
-        <Palette t={t} onAdd={addFromPalette} disabled={empty} />
-        <div className="work">
-          <div className="canvas">
-            {empty ? (
-              <div className="empty">
-                <h1>{t.emptyTitle}</h1>
-                <p>{t.emptyBodyExcel}</p>
-                <div className="row-btns">
-                  <button className="btn primary" onClick={() => loadFileInto(null)} disabled={busy}>{busy ? t.generating : t.openFile}</button>
-                  <button className="btn" onClick={loadDemo} disabled={busy}>{t.demo}</button>
+          <Palette t={t} onAdd={addFromPalette} disabled={empty} />
+          <div className="work">
+            <div className="canvas">
+              {empty ? (
+                <div className="empty">
+                  <h1>{t.emptyTitle}</h1>
+                  <p>{t.emptyBodyExcel}</p>
+                  <div className="row-btns">
+                    <button className="btn primary" onClick={() => loadFileInto(null)} disabled={busy}>{busy ? t.generating : t.openFile}</button>
+                    <button className="btn" onClick={loadDemo} disabled={busy}>{t.demo}</button>
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <FlowCanvas
-                flow={flow}
-                positions={positions}
-                labels={labels}
-                catLabels={t.cat}
-                states={states}
-                stateLabels={{ idle: t.stateIdle, ok: t.stateOk, error: t.stateError }}
-                selected={selected}
-                onSelect={setSelected}
-                onMove={(id, pos) => setPositions((p) => ({ ...p, [id]: pos }))}
-                onConnect={(a, b, port) => change(connect(flow, a, b, port), [b])}
-                portLabels={[t.leftTable, t.rightTable]}
-                onDelete={(id) => { change(removeNode(flow, id), []); if (selected === id) setSelected(null); }}
-                onDropConnection={(from, screen, pos) => setSearch({ from, screen, pos })}
-              />
-            )}
-            {search && (
-              <NodeSearch
-                t={t}
-                at={search.screen}
-                onClose={() => setSearch(null)}
-                onPick={(ty) => {
-                  const r = addNode(flow, ty, search.from);
-                  setPositions((p) => ({ ...p, [r.id]: search.pos }));
-                  change(r.flow, [r.id]);
-                  setSelected(r.id);
-                  setSearch(null);
-                }}
-              />
-            )}
-          </div>
-          <div className="bottom">
-            <section className="panel" aria-label={view === "preview" ? t.preview : t.table}>
-              <div className="panel-head">
-                <button className={`btn${view === "preview" ? " primary" : ""}`} onClick={() => setView("preview")}>{t.preview}</button>
-                <button className={`btn${view === "table" ? " primary" : ""}`} onClick={() => setView("table")} disabled={!preview}>{t.table}</button>
-                <span className="spacer" />
-                <span className="meta">
-                  {view === "preview" && preview ? `${preview.page.rows.length} ${t.rows} · ${formatMs(preview.millis, locale)}` : null}
-                  {view === "table" && total !== null ? `${total.toLocaleString(locale)} ${t.rows}` : null}
-                </span>
-              </div>
-              {preview ? (
-                view === "preview" ? (
-                  <DataGrid total={preview.page.rows.length} columns={preview.page.columns} fetchPage={fetchPreview} locale={locale} loadingText={t.loading} />
-                ) : (
-                  <DataGrid total={total ?? 0} columns={preview.page.columns} fetchPage={fetchAll} locale={locale} loadingText={t.loading} />
-                )
               ) : (
-                <div className="meta">{selected ? t.configureNode : t.selectNode}</div>
+                <FlowCanvas
+                  flow={flow}
+                  positions={positions}
+                  labels={labels}
+                  catLabels={t.cat}
+                  states={states}
+                  stateLabels={{ idle: t.stateIdle, ok: t.stateOk, error: t.stateError }}
+                  selected={selected}
+                  onSelect={setSelected}
+                  onMove={(id, pos) => setPositions((p) => ({ ...p, [id]: pos }))}
+                  onConnect={(a, b, port) => change(connect(flow, a, b, port), [b])}
+                  portLabels={[t.leftTable, t.rightTable]}
+                  onDelete={(id) => { change(removeNode(flow, id), []); if (selected === id) setSelected(null); }}
+                  onDropConnection={(from, screen, pos) => setSearch({ from, screen, pos })}
+                />
               )}
-            </section>
-            <section className="panel" aria-label={t.sql}>
-              <div className="panel-head">
-                <h2>{t.sql}</h2>
-                <span className="spacer" />
-                <button className="btn small" onClick={copySql} disabled={!sql}>{t.copySql}</button>
-                <button className="btn small" onClick={saveSql} disabled={!sql}>{t.saveSql}</button>
-              </div>
-              <pre className="sql">{sql}</pre>
-            </section>
+              {search && (
+                <NodeSearch
+                  t={t}
+                  at={search.screen}
+                  onClose={() => setSearch(null)}
+                  onPick={(ty) => {
+                    const r = addNode(flow, ty, search.from);
+                    setPositions((p) => ({ ...p, [r.id]: search.pos }));
+                    change(r.flow, [r.id]);
+                    setSelected(r.id);
+                    setSearch(null);
+                  }}
+                />
+              )}
+            </div>
+            <div className="bottom">
+              <section className="panel" aria-label={view === "preview" ? t.preview : t.table}>
+                <div className="panel-head">
+                  <button className={`btn${view === "preview" ? " primary" : ""}`} onClick={() => setView("preview")}>{t.preview}</button>
+                  <button className={`btn${view === "table" ? " primary" : ""}`} onClick={() => setView("table")} disabled={!preview}>{t.table}</button>
+                  <span className="spacer" />
+                  <span className="meta">
+                    {view === "preview" && preview ? `${preview.page.rows.length} ${t.rows} · ${formatMs(preview.millis, locale)}` : null}
+                    {view === "table" && total !== null ? `${total.toLocaleString(locale)} ${t.rows}` : null}
+                  </span>
+                </div>
+                {preview ? (
+                  view === "preview" ? (
+                    <DataGrid total={preview.page.rows.length} columns={preview.page.columns} fetchPage={fetchPreview} locale={locale} loadingText={t.loading} />
+                  ) : (
+                    <DataGrid total={total ?? 0} columns={preview.page.columns} fetchPage={fetchAll} locale={locale} loadingText={t.loading} />
+                  )
+                ) : (
+                  <div className="meta">{selected ? t.configureNode : t.selectNode}</div>
+                )}
+              </section>
+              <section className="panel" aria-label={t.sql}>
+                <div className="panel-head">
+                  <h2>{t.sql}</h2>
+                  <span className="spacer" />
+                  <button className="btn small" onClick={copySql} disabled={!sql}>{t.copySql}</button>
+                  <button className="btn small" onClick={saveSql} disabled={!sql}>{t.saveSql}</button>
+                </div>
+                <pre className="sql">{sql}</pre>
+              </section>
+            </div>
           </div>
+          {node ? (
+            <Inspector
+              t={t}
+              locale={locale}
+              node={node}
+              columns={node.type === "read_file" ? (src?.source.columns ?? null) : inputCols}
+              rightColumns={rightCols}
+              inputCount={inputsOf(flow, node.id).length}
+              source={src ? { rows: src.source.rows, millis: src.source.millis, profile: src.profile, sheets: src.source.sheets, sheet: src.source.sheet } : undefined}
+              onChange={(k) => change(updateNode(flow, node.id, k), [node.id])}
+              onDelete={() => { change(removeNode(flow, node.id), []); setSelected(null); }}
+              onChooseFile={() => loadFileInto(node.id)}
+              onChooseSheet={(sheet) => node.type === "read_file" && loadFileInto(node.id, { path: node.path, sheet })}
+              onChooseDest={chooseDest}
+              onExportNow={exportNow}
+              onFix={fix}
+              busy={busy}
+              lang={lang}
+              functions={functions}
+              checkFormula={(expr, cols) => api.formulaCheck(expr, cols)}
+            />
+          ) : (
+            <aside className="side">
+              <div>
+                <div className="label">{t.engine}</div>
+                <dl className="kv">
+                  <dt>DuckDB</dt><dd>{info?.duckdb ?? "…"}</dd>
+                  <dt>{t.memory}</dt><dd>{info ? `${info.memory_limit_mb.toLocaleString(locale)} MB` : "…"}</dd>
+                  <dt>{t.version}</dt><dd>{info?.app ?? "…"}</dd>
+                </dl>
+              </div>
+            </aside>
+          )}
         </div>
-        {node ? (
-          <Inspector
+      ) : (
+      <div className="main dash-main">
+        <Dashboard
+          flow={flow}
+          dash={dash}
+          readyNodes={readyNodes}
+          t={t}
+          locale={locale}
+          theme={theme}
+          selected={chartSel}
+          onSelect={setChartSel}
+          onFilters={(filters) => setDash((d) => ({ ...d, filters }))}
+          onPick={(c, v) => c.x && setDash((d) => ({ ...d, filters: toggleFilter(d.filters, c.x!, v, c.id, c.kind === "line" ? c.grain : null) }))}
+          onAdd={addChart}
+        />
+        {selChart ? (
+          <ChartInspector
             t={t}
-            locale={locale}
-            node={node}
-            columns={node.type === "read_file" ? (src?.source.columns ?? null) : inputCols}
-            rightColumns={rightCols}
-            inputCount={inputsOf(flow, node.id).length}
-            source={src ? { rows: src.source.rows, millis: src.source.millis, profile: src.profile, sheets: src.source.sheets, sheet: src.source.sheet } : undefined}
-            onChange={(k) => change(updateNode(flow, node.id, k), [node.id])}
-            onDelete={() => { change(removeNode(flow, node.id), []); setSelected(null); }}
-            onChooseFile={() => loadFileInto(node.id)}
-            onChooseSheet={(sheet) => node.type === "read_file" && loadFileInto(node.id, { path: node.path, sheet })}
-            onChooseDest={chooseDest}
-            onExportNow={exportNow}
-            onFix={fix}
-            busy={busy}
-            lang={lang}
-            functions={functions}
-            checkFormula={(expr, cols) => api.formulaCheck(expr, cols)}
+            chart={selChart}
+            nodes={chartNodes}
+            columns={chartCols}
+            onChange={(c) => setDash((d) => ({ ...d, charts: d.charts.map((x) => (x.id === c.id ? c : x)) }))}
+            onKind={(k) => setDash((d) => ({ ...d, charts: d.charts.map((x) => (x.id === selChart.id ? { ...suggestChart(k, x.node, chartCols ?? [], x.id), size: x.size, title: x.title } : x)) }))}
+            onMove={(step) => setDash((d) => moveChart(d, selChart.id, step))}
+            onDelete={() => { setDash((d) => ({ charts: d.charts.filter((x) => x.id !== selChart.id), filters: d.filters.filter((f) => f.from_chart !== selChart.id) })); setChartSel(null); }}
           />
         ) : (
           <aside className="side">
@@ -429,6 +511,7 @@ function Studio() {
           </aside>
         )}
       </div>
+      )}
       <footer className="status">
         {error ? <span className="error" role="alert" title={error}>{friendlyError(error, t)}</span> : notice}
       </footer>

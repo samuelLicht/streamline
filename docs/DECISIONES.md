@@ -24,3 +24,6 @@
 | 019 | 2026-12-21 | "Guardar archivo" usa un motor aparte que solo puede tocar la copia y el archivo de destino, y solo escribe la extensión del formato elegido | Mantiene cerrado el acceso a archivos del motor principal (010) |
 | 020 | 2026-12-21 | Las conexiones guardan su entrada ("left" o "right") para "Unir tablas"; "Apilar" junta columnas por nombre | El orden de las tablas importa al unir; al apilar, columnas en otro orden no deben mezclarse |
 | 021 | 2026-12-21 | El editor de fórmulas colorea con un `StreamLanguage` de CodeMirror en vez de una gramática Lezer compilada | El que valida es el motor; el editor solo necesita colores y no suma un paso de compilación |
+| 022 | 2026-12-21 | Tablero en una cuadrícula CSS de 4 columnas, con ancho por gráfico y botones para moverlos, en vez de react-grid-layout | Hace lo que pide la v1 sin otra dependencia, y se usa con teclado |
+| 023 | 2026-12-21 | Los gráficos piden a DuckDB los datos ya agrupados; la dispersión usa una muestra fija de 2.000 puntos | La interfaz nunca recibe millones de filas; la muestra es la misma cada vez |
+| 024 | 2026-12-21 | Filtro cruzado: un clic agrega el valor a un filtro que se aplica a todos los gráficos cuyo nodo tenga esa columna, menos al gráfico que lo creó | Así se sigue viendo qué barra está elegida y se puede elegir más de una |

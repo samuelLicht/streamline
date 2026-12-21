@@ -1,3 +1,4 @@
+pub mod chart;
 pub mod demo;
 pub mod engine;
 pub mod export;

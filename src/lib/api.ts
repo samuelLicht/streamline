@@ -42,6 +42,16 @@ export interface Flow { nodes: FlowNode[]; edges: FlowEdge[] }
 export interface Exported { path: string; rows: number; millis: number }
 export interface FormulaError { code: string; detail: string; start: number; end: number }
 export interface FormulaCheck { sql: string | null; error: FormulaError | null }
+export type ChartKind = "bar" | "line" | "scatter" | "histogram" | "kpi" | "table";
+export type Grain = "day" | "week" | "month" | "year";
+export type AggName = "count" | "sum" | "avg" | "min" | "max";
+export interface ChartSpec {
+  id: string; kind: ChartKind; node: string; title: string;
+  x?: string | null; y?: string | null; agg: AggName;
+  grain?: Grain | null; bins?: number | null; limit?: number | null;
+}
+export type FilterValue = string | number | boolean | null;
+export interface DashFilter { column: string; values: FilterValue[]; grain?: Grain | null; from_chart?: string | null }
 export interface FunctionInfo { es: string; en: string; min_args: number; max_args: number; signature_es: string; signature_en: string }
 
 export const inTauri = (): boolean =>
@@ -64,4 +74,5 @@ export const api = {
   formulaCheck: (expr: string, columns: string[]) => invoke<FormulaCheck>("formula_check", { expr, columns }),
   formulaFunctions: () => invoke<FunctionInfo[]>("formula_functions"),
   flowFileOpen: (path: string) => invoke<string>("flow_file_open", { path }),
+  chartData: (flow: Flow, spec: ChartSpec, filters: DashFilter[]) => invoke<Timed<Page>>("chart_data", { flow, spec, filters }),
 };
