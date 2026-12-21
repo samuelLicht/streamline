@@ -19,3 +19,8 @@
 | 015 | 2026-12-20 | Semáforo de calidad con una sola consulta (vacíos, mínimo, máximo y valores distintos aproximados por columna) más revisiones de texto sobre una muestra por bloques de unas 200 000 filas | Con 10 M filas tarda 1,1 s; con `SUMMARIZE` tardaba 4 s porque calcula cuartiles que no se usan |
 
 | 016 | 2026-12-20 | Los errores del motor se muestran en palabras simples y el texto técnico queda al pasar el cursor | La app es para gente que no programa; un "Binder Error" no le dice qué arreglar |
+| 017 | 2026-12-21 | Lenguaje de fórmulas propio que se lee en Rust y se traduce a SQL desde un árbol, con funciones en español e inglés | El texto del usuario nunca entra al SQL: solo funciones de una lista, columnas entre comillas y textos escapados |
+| 018 | 2026-12-21 | Excel se lee con calamine (pasa la hoja a CSV en la carpeta de trabajo) y se escribe con rust_xlsxwriter | La extensión de Excel de DuckDB se descarga de internet y la app no descarga nada; las dos librerías son MIT |
+| 019 | 2026-12-21 | "Guardar archivo" usa un motor aparte que solo puede tocar la copia y el archivo de destino, y solo escribe la extensión del formato elegido | Mantiene cerrado el acceso a archivos del motor principal (010) |
+| 020 | 2026-12-21 | Las conexiones guardan su entrada ("left" o "right") para "Unir tablas"; "Apilar" junta columnas por nombre | El orden de las tablas importa al unir; al apilar, columnas en otro orden no deben mezclarse |
+| 021 | 2026-12-21 | El editor de fórmulas colorea con un `StreamLanguage` de CodeMirror en vez de una gramática Lezer compilada | El que valida es el motor; el editor solo necesita colores y no suma un paso de compilación |

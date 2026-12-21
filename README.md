@@ -2,14 +2,28 @@
 
 Limpia, transforma y visualiza datos grandes sin programar. Conectas nodos, ves el resultado al instante y cada flujo se puede leer como SQL. Todo corre en tu equipo, sin internet y gratis.
 
-> Estado: **versión 0.1** (fase 1 lista). Ya puedes abrir CSV, JSON o Parquet, ver el semáforo de calidad, armar un flujo con 6 nodos (leer, elegir columnas, cambiar tipo, filtrar, quitar duplicados, agrupar y ordenar), ver la vista previa de cada paso y copiar o guardar el flujo como SQL. Siguen Excel, los demás nodos y guardar flujos (fase 2).
+> Estado: **versión 0.2** (fase 2 lista). Ya están los 12 nodos de la versión 1, se leen y guardan archivos de Excel, las columnas calculadas tienen su editor de fórmulas y los flujos se guardan como archivo `.streamline`. Siguen los gráficos y el tablero (fase 3).
 
-## Cómo se usa (0.1)
-1. Abre un archivo o toca **Datos de ejemplo** para crear un millón de ventas inventadas.
-2. Revisa el semáforo de calidad del archivo. Algunos avisos traen un botón **Arreglar** que agrega el nodo que lo corrige.
+## Cómo se usa (0.2)
+1. Abre un archivo (CSV, Excel, JSON o Parquet) o toca **Datos de ejemplo**. En un Excel con varias hojas eliges la hoja en el panel derecho.
+2. Revisa el semáforo de calidad. Algunos avisos traen un botón **Arreglar** que agrega el nodo que lo corrige.
 3. Agrega nodos desde la lista de la izquierda, o arrastra desde el punto derecho de un nodo hasta un espacio vacío y busca el que quieres.
 4. Configura cada nodo a la derecha. La vista previa y el SQL se actualizan solos.
-5. **Ejecutar flujo** prende el punto de estado de cada nodo: verde si funcionó, rojo si algo falló.
+5. **Unir tablas** tiene dos entradas: arriba la tabla principal y abajo la que se agrega. **Apilar tablas** acepta varias.
+6. **Guardar archivo** escribe el resultado en CSV, Excel, Parquet o JSON.
+7. **Guardar flujo** y **Abrir flujo** guardan el trabajo para repetirlo con otros datos.
+
+## Fórmulas
+Las columnas calculadas usan fórmulas parecidas a las de una hoja de cálculo, en español o en inglés:
+
+```
+SI([monto] > 100000, "alto", "normal")
+REDONDEAR([total] / [cantidad], 2)
+[nombre] & " " & [apellido]
+DIAS_ENTRE([fecha_pedido], HOY())
+```
+
+El editor colorea la fórmula, sugiere columnas al escribir `[` y marca el error en su lugar. La fórmula se traduce a SQL desde un árbol, nunca pegando el texto, así que no puede colar SQL propio.
 
 ## Qué va a hacer la versión 1
 - Leer CSV, Excel, JSON y Parquet, aunque tengan millones de filas.
@@ -26,6 +40,8 @@ Limpia, transforma y visualiza datos grandes sin programar. Conectas nodos, ves 
 | Motor de datos | DuckDB 2.0 LTS embebido |
 | Interfaz | React 19, TypeScript, Vite |
 | Editor de nodos | React Flow |
+| Editor de fórmulas | CodeMirror 6 |
+| Excel | calamine (leer) y rust_xlsxwriter (escribir) |
 | Tabla | TanStack Virtual (solo pide al motor las filas visibles) |
 | Gráficos | Apache ECharts |
 

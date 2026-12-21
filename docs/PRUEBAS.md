@@ -76,3 +76,18 @@ Mismo archivo de 10 millones de filas, ahora con la prueba 5 (semáforo de calid
 `SUMMARIZE` calcula cuartiles y desviaciones que el semáforo no usa. Cambiarlo por una consulta propia bajó la revisión de 4 s a 1,1 s (decisión 015, actualizada).
 
 En GitHub Actions windows-latest (release), con el mismo archivo: cargar en tabla 2,3 s, semáforo de calidad 2,0 s, instalador STREAMLINE_0.1.0_x64-setup.exe de 12,45 MB.
+
+### 21 de diciembre de 2026 · versión 0.2 (fase 2), servidor Linux
+Pruebas automáticas: 29 del motor más 2 de lectura limitada, y 21 de la interfaz. Probado a mano en la app:
+
+| Prueba | Resultado |
+|---|---|
+| Abrir un Excel con dos hojas y cambiar de hoja | carga en 24 a 35 ms; tipos bien (fecha como fecha) |
+| Limpiar texto (quitar espacios, Primera Letra En Mayúscula) | "tunja " pasa a "Tunja" |
+| Columna calculada con `SI([monto] > 100000, "alto", "normal")` | autocompleta columnas y funciones, marca errores en su lugar |
+| Unir ventas con ciudades por "ciudad" | agrega el departamento sin repetir la columna |
+| Apilar las dos hojas del Excel | 6 filas |
+| Manejar vacíos con el promedio | llena el monto vacío |
+| Guardar el resultado como Excel y leerlo de nuevo | mismas filas, fechas como fechas de Excel |
+| Guardar el flujo, cerrar la app y abrirlo | vuelve a cargar los archivos y corre los 4 nodos |
+| Modo oscuro e inglés | se ven bien |
