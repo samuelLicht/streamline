@@ -27,3 +27,5 @@
 | 022 | 2026-12-21 | Tablero en una cuadrícula CSS de 4 columnas, con ancho por gráfico y botones para moverlos, en vez de react-grid-layout | Hace lo que pide la v1 sin otra dependencia, y se usa con teclado |
 | 023 | 2026-12-21 | Los gráficos piden a DuckDB los datos ya agrupados; la dispersión usa una muestra fija de 2.000 puntos | La interfaz nunca recibe millones de filas; la muestra es la misma cada vez |
 | 024 | 2026-12-21 | Filtro cruzado: un clic agrega el valor a un filtro que se aplica a todos los gráficos cuyo nodo tenga esa columna, menos al gráfico que lo creó | Así se sigue viendo qué barra está elegida y se puede elegir más de una |
+| 025 | 2026-12-21 | Actualizaciones sin llave: el botón lee la última release de GitHub, baja el instalador, revisa su huella SHA-256 y lo abre en modo pasivo | Así lo eligió el autor; no hay llave que cuidar. La huella detecta descargas dañadas, pero no protege si alguien entra a la cuenta de GitHub |
+| 026 | 2026-12-21 | Las descargas usan los certificados del sistema (rustls-platform-verifier) | Funciona también en redes que revisan el tráfico con su propio certificado |

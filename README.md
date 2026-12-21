@@ -2,7 +2,7 @@
 
 Limpia, transforma y visualiza datos grandes sin programar. Conectas nodos, ves el resultado al instante y cada flujo se puede leer como SQL. Todo corre en tu equipo, sin internet y gratis.
 
-> Estado: **versión 0.2** (fase 2 lista). Ya están los 12 nodos de la versión 1, se leen y guardan archivos de Excel, las columnas calculadas tienen su editor de fórmulas y los flujos se guardan como archivo `.streamline`. Siguen los gráficos y el tablero (fase 3).
+> Estado: **versión 0.3** (fase 3 lista). Ya están los 12 nodos, Excel, el editor de fórmulas, los flujos en archivo y el tablero con seis gráficos y filtros cruzados. Sigue el estilo final, los informes y los estados vacíos (fase 4).
 
 ## Cómo se usa (0.2)
 1. Abre un archivo (CSV, Excel, JSON o Parquet) o toca **Datos de ejemplo**. En un Excel con varias hojas eliges la hoja en el panel derecho.
@@ -12,6 +12,12 @@ Limpia, transforma y visualiza datos grandes sin programar. Conectas nodos, ves 
 5. **Unir tablas** tiene dos entradas: arriba la tabla principal y abajo la que se agrega. **Apilar tablas** acepta varias.
 6. **Guardar archivo** escribe el resultado en CSV, Excel, Parquet o JSON.
 7. **Guardar flujo** y **Abrir flujo** guardan el trabajo para repetirlo con otros datos.
+8. **Tablero** muestra gráficos de cualquier nodo. Al tocar una barra, un punto o una fila, todo el tablero se filtra.
+
+## Instalar y actualizar
+Baja el instalador `STREAMLINE_x.y.z_x64-setup.exe` de la [última versión](https://github.com/samuelLicht/streamline/releases/latest). Después, la app se actualiza sola desde **Buscar actualizaciones** en el panel derecho: baja la versión nueva, revisa su huella SHA-256 y la instala. Solo se conecta a internet cuando tocas ese botón.
+
+Para publicar una versión: sube la versión en `package.json`, `Cargo.toml` y `src-tauri/tauri.conf.json`, agrega su sección en `docs/CAMBIOS.md` y sube la etiqueta `vX.Y.Z`. El flujo de GitHub Actions compila el instalador y crea la release.
 
 ## Fórmulas
 Las columnas calculadas usan fórmulas parecidas a las de una hoja de cálculo, en español o en inglés:

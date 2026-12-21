@@ -93,3 +93,15 @@ Pruebas automáticas: 29 del motor más 2 de lectura limitada, y 21 de la interf
 | Modo oscuro e inglés | se ven bien |
 
 En GitHub Actions windows-latest: las 31 pruebas del motor pasan, incluido Excel de ida y vuelta; instalador STREAMLINE_0.2.0_x64-setup.exe de 13,45 MB.
+
+### 21 de diciembre de 2026 · versión 0.3 (fase 3), servidor Linux
+Pruebas automáticas: 37 del motor y de lectura limitada, 2 del botón de actualizar y 28 de la interfaz. Probado a mano con el millón de ventas de ejemplo:
+
+| Prueba | Resultado |
+|---|---|
+| Tablero de ejemplo, 7 gráficos | cada gráfico tarda de 11 a 34 ms |
+| Tocar la barra "Tunja" | todos los gráficos se filtran; la barra queda resaltada |
+| Tocar el punto de abril en las líneas | se suma el filtro por mes |
+| Guardar el flujo con su tablero | el archivo guarda los 8 gráficos y el filtro |
+| Buscar actualizaciones sin releases publicadas | avisa que todavía no hay versiones |
+| Modo oscuro e inglés | se ven bien |
