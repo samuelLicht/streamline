@@ -48,7 +48,11 @@ pub fn run() {
             commands::flow_columns,
             commands::flow_count,
             commands::table_page,
-            commands::save_text_file
+            commands::save_text_file,
+            commands::flow_export,
+            commands::formula_check,
+            commands::formula_functions,
+            commands::flow_file_open
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar STREAMLINE");

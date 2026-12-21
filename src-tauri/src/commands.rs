@@ -3,6 +3,8 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Instant;
 use streamline_core::engine::Column;
+use streamline_core::export::{export, Exported};
+use streamline_core::formula::{self, FormulaError};
 use streamline_core::profile::{profile, Profile};
 use streamline_core::sources::{load, Source};
 use streamline_core::{Engine, EngineConfig, Flow, Mode, Page};
@@ -42,11 +44,15 @@ pub struct Loaded {
     pub profile: Profile,
 }
 
-fn load_into_state(path: &std::path::Path, state: &State<AppState>) -> R<Loaded> {
+fn load_into_state(
+    path: &std::path::Path,
+    sheet: Option<&str>,
+    state: &State<AppState>,
+) -> R<Loaded> {
     let e = state.engine.lock().map_err(err)?;
     let mut sources = state.sources.lock().map_err(err)?;
     let table = format!("src_{}", sources.len() + 1);
-    let source = load(&e, path, &table, &state.work_dir, memory_limit_mb()).map_err(err)?;
+    let source = load(&e, path, &table, &state.work_dir, memory_limit_mb(), sheet).map_err(err)?;
     let profile = profile(&e, &table).map_err(err)?;
     sources.insert(table, source.path.clone());
     Ok(Loaded { source, profile })
@@ -54,12 +60,12 @@ fn load_into_state(path: &std::path::Path, state: &State<AppState>) -> R<Loaded>
 
 /// Carga un archivo que el usuario eligió en el diálogo.
 #[tauri::command]
-pub fn source_load(path: String, state: State<AppState>) -> R<Loaded> {
+pub fn source_load(path: String, sheet: Option<String>, state: State<AppState>) -> R<Loaded> {
     let p = PathBuf::from(&path);
     if !p.is_file() {
         return Err(format!("no encuentro el archivo {path}"));
     }
-    load_into_state(&p, &state)
+    load_into_state(&p, sheet.as_deref(), &state)
 }
 
 fn check_table(table: &str, state: &State<AppState>) -> R<()> {
@@ -101,7 +107,7 @@ pub fn demo_generate(rows: u64, state: State<AppState>) -> R<Demo> {
     }
     let generate_millis = t.elapsed().as_secs_f64() * 1000.0;
     Ok(Demo {
-        loaded: load_into_state(&path, &state)?,
+        loaded: load_into_state(&path, None, &state)?,
         generate_millis,
     })
 }
@@ -120,7 +126,8 @@ pub fn demo_flow(path: String, table: String) -> Flow {
 /// SQL legible del nodo (lo que muestra "Ver el SQL").
 #[tauri::command]
 pub fn flow_sql(flow: Flow, target: String) -> R<String> {
-    flow.compile(&target).map_err(err)
+    // Para "Guardar archivo" muestra el COPY completo.
+    flow.export_sql(&target).map_err(err)
 }
 
 fn exec_sql(flow: &Flow, target: &str, state: &State<AppState>) -> R<String> {
@@ -209,4 +216,80 @@ pub fn table_page(
 #[tauri::command]
 pub fn save_text_file(path: String, contents: String) -> R<()> {
     std::fs::write(path, contents).map_err(err)
+}
+
+/// Guarda el resultado del nodo "Guardar archivo" en la ruta que tiene configurada.
+#[tauri::command]
+pub fn flow_export(flow: Flow, target: String, state: State<AppState>) -> R<Exported> {
+    let node = flow
+        .nodes
+        .iter()
+        .find(|n| n.id == target)
+        .ok_or("ese nodo no existe")?;
+    let streamline_core::NodeKind::Export { path, format } = &node.kind else {
+        return Err("ese nodo no guarda archivos".into());
+    };
+    let out = PathBuf::from(path);
+    // Solo escribe archivos del tipo elegido, en una carpeta que ya existe.
+    let ext_ok = out
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case(format.extension()));
+    if !out.is_absolute() || !ext_ok {
+        return Err(format!(
+            "elige dónde guardar el archivo .{}",
+            format.extension()
+        ));
+    }
+    if !out.parent().is_some_and(|p| p.is_dir()) {
+        return Err("la carpeta de destino no existe".into());
+    }
+    let sql = exec_sql(&flow, &target, &state)?;
+    let e = state.engine.lock().map_err(err)?;
+    export(&e, &sql, &out, *format, &state.work_dir, memory_limit_mb()).map_err(err)
+}
+
+#[derive(Serialize)]
+pub struct FormulaCheck {
+    pub sql: Option<String>,
+    pub error: Option<FormulaError>,
+}
+
+/// Revisa una fórmula mientras se escribe.
+#[tauri::command]
+pub fn formula_check(expr: String, columns: Vec<String>) -> FormulaCheck {
+    match formula::to_sql(&expr, Some(&columns)) {
+        Ok(sql) => FormulaCheck {
+            sql: Some(sql),
+            error: None,
+        },
+        Err(e) => FormulaCheck {
+            sql: None,
+            error: Some(e),
+        },
+    }
+}
+
+/// Funciones de las fórmulas, para el autocompletado y la ayuda.
+#[tauri::command]
+pub fn formula_functions() -> &'static [formula::FunctionInfo] {
+    formula::FUNCTIONS
+}
+
+/// Lee un flujo guardado (.streamline). Solo esa extensión y hasta 5 MB.
+#[tauri::command]
+pub fn flow_file_open(path: String) -> R<String> {
+    let p = PathBuf::from(&path);
+    let ok = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("streamline"));
+    if !ok {
+        return Err("solo se abren flujos .streamline".into());
+    }
+    let meta = std::fs::metadata(&p).map_err(err)?;
+    if meta.len() > 5 * 1024 * 1024 {
+        return Err("el archivo es demasiado grande para ser un flujo".into());
+    }
+    std::fs::read_to_string(&p).map_err(err)
 }
