@@ -100,3 +100,26 @@ button { font: inherit; }
 .react-flow__controls button svg { fill: currentColor; }
 
 .meta { font-size: 12px; color: var(--muted); }
+
+/* Entradas de los nodos: "Apilar" acepta varias y se ve más ancha. */
+.node .react-flow__handle { width: 10px; height: 10px; background: var(--surface); border: 2px solid var(--muted); }
+.node .react-flow__handle.many { height: 22px; border-radius: 5px; }
+
+/* Editor de fórmulas */
+.formula { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-family: var(--mono); font-size: 13px; }
+.formula:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
+.formula .cm-editor { min-height: 72px; }
+.formula .cm-editor.cm-focused { outline: none; }
+.formula .cm-content { padding: 8px 10px; caret-color: var(--text); color: var(--text); }
+.formula .cm-placeholder { color: var(--muted); }
+.formula .cm-tooltip { background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: var(--radius); }
+.formula .cm-tooltip-autocomplete ul li[aria-selected] { background: var(--accent); color: var(--accent-text); }
+.formula .cm-completionDetail { color: var(--text-2); margin-left: 8px; font-style: normal; }
+.formula .cm-diagnostic-error { border-left-color: var(--bad); }
+.formula .cm-lintRange-error { background-image: none; text-decoration: underline wavy var(--bad); }
+.col-list.options { max-height: none; }
+.col-list.options .col-item { grid-template-columns: auto 1fr; }
+.col-list.options .col-item label { font-family: inherit; font-size: 13px; }
+.formula-status { margin: 6px 0 0; font-size: 13px; }
+.formula-status.ok { color: var(--ok); }
+.formula-status.bad { color: var(--bad); }

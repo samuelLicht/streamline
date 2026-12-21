@@ -7,11 +7,12 @@ import { FlowCanvas, type NodeState } from "./components/FlowCanvas";
 import { Inspector } from "./components/Inspector";
 import { NodeSearch } from "./components/NodeSearch";
 import { Palette } from "./components/Palette";
-import { api, inTauri, type Column, type EngineInfo, type Flow, type Loaded, type NodeKind, type Page } from "./lib/api";
+import { api, inTauri, type Column, type EngineInfo, type ExportFormat, type Flow, type FunctionInfo, type Loaded, type NodeKind, type Page } from "./lib/api";
 import {
-  addNode, ancestors, connect, defaultKind, descendants, insertAfter, inputOf, isConfigured, removeNode, updateNode, placeAfter,
+  addNode, connect, defaultKind, descendants, insertAfter, inputAt, inputOf, inputsOf, isReady, removeNode, updateNode, placeAfter,
   type NodeType, type Pos,
 } from "./lib/flowModel";
+import { parseFlowFile, serializeFlow } from "./lib/flowFile";
 import { formatMs, isNumericType } from "./lib/format";
 import { dicts, localeOf, type Lang } from "./lib/i18n";
 import { friendlyError } from "./lib/errors";
@@ -26,7 +27,8 @@ function shiftRight(flow: Flow, id: string, pos: Record<string, Pos>): Record<st
   for (const d of descendants(flow, id)) if (d !== id && out[d]) out[d] = { x: out[d].x + 220, y: out[d].y };
   return out;
 }
-const FILE_FILTERS = [{ name: "CSV, JSON, Parquet", extensions: ["csv", "tsv", "txt", "json", "jsonl", "ndjson", "parquet"] }];
+const FILE_EXTENSIONS = ["csv", "tsv", "txt", "xlsx", "xlsm", "xls", "xlsb", "ods", "json", "jsonl", "ndjson", "parquet"];
+const EXPORT_EXT: Record<ExportFormat, string> = { csv: "csv", excel: "xlsx", parquet: "parquet", json: "json" };
 
 export function App() {
   return (
@@ -49,6 +51,8 @@ function Studio() {
   const [states, setStates] = useState<Record<string, NodeState>>({});
   const [preview, setPreview] = useState<{ page: Page; millis: number; id: string } | null>(null);
   const [inputCols, setInputCols] = useState<Column[] | null>(null);
+  const [rightCols, setRightCols] = useState<Column[] | null>(null);
+  const [functions, setFunctions] = useState<FunctionInfo[]>([]);
   const [sql, setSql] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +64,11 @@ function Studio() {
 
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
-  useEffect(() => { if (inTauri()) api.engineInfo().then(setInfo).catch((e) => setError(String(e))); }, []);
+  useEffect(() => {
+    if (!inTauri()) return;
+    api.engineInfo().then(setInfo).catch((e) => setError(String(e)));
+    api.formulaFunctions().then(setFunctions).catch(() => setFunctions([]));
+  }, []);
 
   const node = flow.nodes.find((n) => n.id === selected) ?? null;
   const sourceOf = (n: typeof node) => (n && n.type === "read_file" && n.source ? sources[n.source] : undefined);
@@ -77,19 +85,20 @@ function Studio() {
 
   // Vista previa, SQL y columnas de entrada del nodo seleccionado.
   useEffect(() => {
-    if (!selected || !inTauri()) { setSql(""); setInputCols(null); return; }
+    if (!selected || !inTauri()) { setSql(""); setInputCols(null); setRightCols(null); return; }
     const my = ++seq.current;
     const timer = setTimeout(async () => {
-      const chain = ancestors(flow, selected);
-      const root = flow.nodes.find((n) => n.id === chain[chain.length - 1]);
-      const inId = inputOf(flow, selected);
+      const me = flow.nodes.find((n) => n.id === selected);
+      const colsOf = async (id: string | null) => (id && isReady(flow, id) ? api.flowColumns(flow, id) : null);
       try {
-        if (inId && ancestors(flow, inId).every((id) => { const n = flow.nodes.find((x) => x.id === id); return n && isConfigured(n); }) && root?.type === "read_file") {
-          const cols = await api.flowColumns(flow, inId);
-          if (my === seq.current) setInputCols(cols);
-        } else if (my === seq.current) setInputCols(null);
-        const ready = root?.type === "read_file" && chain.every((id) => { const n = flow.nodes.find((x) => x.id === id); return n && isConfigured(n); });
-        if (!ready) { if (my === seq.current) { setSql(""); setPreview(null); } return; }
+        if (me?.type === "join") {
+          const [l, r] = await Promise.all([colsOf(inputAt(flow, selected, "left")), colsOf(inputAt(flow, selected, "right"))]);
+          if (my === seq.current) { setInputCols(l); setRightCols(r); }
+        } else {
+          const cols = await colsOf(inputOf(flow, selected));
+          if (my === seq.current) { setInputCols(cols); setRightCols(null); }
+        }
+        if (!isReady(flow, selected)) { if (my === seq.current) { setSql(""); setPreview(null); } return; }
         const s = await api.flowSql(flow, selected);
         const r = await api.flowPage(flow, selected, 0, 100);
         if (my !== seq.current) return;
@@ -107,15 +116,15 @@ function Studio() {
     return () => clearTimeout(timer);
   }, [flow, selected]);
 
-  const loadFileInto = async (id: string | null) => {
-    const path = await open({ multiple: false, filters: FILE_FILTERS });
+  const loadFileInto = async (id: string | null, given?: { path: string; sheet?: string | null }) => {
+    const path = given?.path ?? (await open({ multiple: false, filters: [{ name: t.fileFilter, extensions: FILE_EXTENSIONS }] }));
     if (!path || Array.isArray(path)) return;
     setBusy(true);
     setError(null);
     try {
-      const loaded = await api.sourceLoad(path);
+      const loaded = await api.sourceLoad(path, given?.sheet);
       setSources((s) => ({ ...s, [loaded.source.table]: loaded }));
-      const kind: NodeKind = { type: "read_file", path: loaded.source.path, format: loaded.source.format, source: loaded.source.table };
+      const kind: NodeKind = { type: "read_file", path: loaded.source.path, format: loaded.source.format, source: loaded.source.table, sheet: loaded.source.sheet ?? null };
       if (id) {
         change(updateNode(flow, id, kind), [id]);
         setSelected(id);
@@ -176,8 +185,7 @@ function Studio() {
     const start = performance.now();
     let done = 0;
     for (const n of flow.nodes) {
-      const chain = ancestors(flow, n.id).map((id) => flow.nodes.find((x) => x.id === id)!);
-      if (!chain.every((x) => x && isConfigured(x)) || chain[chain.length - 1]?.type !== "read_file") continue;
+      if (!isReady(flow, n.id)) continue;
       try {
         await api.flowPage(flow, n.id, 0, 1);
         done += 1;
@@ -210,6 +218,74 @@ function Studio() {
     if (path) { await api.saveTextFile(path, html); setNotice(`${t.saved} ${path}`); }
   };
 
+  const chooseDest = async () => {
+    if (node?.type !== "export") return;
+    const ext = EXPORT_EXT[node.format];
+    const path = await save({ defaultPath: `resultado.${ext}`, filters: [{ name: t.exportFormats[node.format], extensions: [ext] }] });
+    if (path) change(updateNode(flow, node.id, { ...node, path: path.toLowerCase().endsWith(`.${ext}`) ? path : `${path}.${ext}` }), [node.id]);
+  };
+
+  const exportNow = async () => {
+    if (node?.type !== "export") return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.flowExport(flow, node.id);
+      setStates((s) => ({ ...s, [node.id]: "ok" }));
+      setNotice(`${t.exported} ${r.path} · ${r.rows.toLocaleString(locale)} ${t.rows} · ${formatMs(r.millis, locale)}`);
+    } catch (e) {
+      setStates((s) => ({ ...s, [node.id]: "error" }));
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveFlow = async () => {
+    const path = await save({ defaultPath: "mi-flujo.streamline", filters: [{ name: t.flowFilter, extensions: ["streamline"] }] });
+    if (!path) return;
+    const file = path.toLowerCase().endsWith(".streamline") ? path : `${path}.streamline`;
+    try {
+      await api.saveTextFile(file, serializeFlow(flow, positions));
+      setNotice(`${t.flowSaved} ${file}`);
+    } catch (e) { setError(String(e)); }
+  };
+
+  const openFlow = async () => {
+    const path = await open({ multiple: false, filters: [{ name: t.flowFilter, extensions: ["streamline"] }] });
+    if (!path || Array.isArray(path)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const parsed = parseFlowFile(await api.flowFileOpen(path));
+      if (!parsed) { setError(t.flowBadFile); return; }
+      let next = parsed.flow;
+      const missing: string[] = [];
+      // Vuelve a cargar cada archivo del flujo en el motor.
+      for (const n of next.nodes) {
+        if (n.type !== "read_file" || !n.path) continue;
+        try {
+          const loaded = await api.sourceLoad(n.path, n.sheet);
+          setSources((s) => ({ ...s, [loaded.source.table]: loaded }));
+          next = updateNode(next, n.id, { ...n, source: loaded.source.table, sheet: loaded.source.sheet ?? n.sheet ?? null });
+        } catch {
+          missing.push(n.path);
+        }
+      }
+      setPositions(parsed.positions);
+      setStates({});
+      setPreview(null);
+      setFlow(next);
+      setSelected(null);
+      if (missing.length) setError(t.missingFile.replace("{d}", missing.join(", ")));
+      else setNotice(`${t.flowOpened}: ${path}`);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const labels = useMemo(
     () => Object.fromEntries(flow.nodes.map((n) => [n.id, nodeLabel(n, t, n.type === "read_file" && n.source ? sources[n.source]?.source.rows : undefined, locale)])),
     [flow, t, sources, locale],
@@ -231,8 +307,10 @@ function Studio() {
     <div className="app">
       <header className="topbar">
         <div className="brand">STREAMLINE</div>
-        <div className="file">{t.phase}</div>
+        <div className="file">{t.phaseLabel}</div>
         <div className="spacer" />
+        <button className="btn" onClick={openFlow} disabled={busy}>{t.openFlow}</button>
+        <button className="btn" onClick={saveFlow} disabled={empty}>{t.saveFlow}</button>
         <button className="btn" onClick={() => setLang(lang === "es" ? "en" : "es")}>{t.language}</button>
         <button className="btn" onClick={() => setTheme(theme === "light" ? "dark" : "light")} aria-label={t.theme}>{theme === "light" ? t.dark : t.light}</button>
         <button className="btn" onClick={exportHtml} disabled={!preview}>{t.exportHtml}</button>
@@ -247,7 +325,7 @@ function Studio() {
             {empty ? (
               <div className="empty">
                 <h1>{t.emptyTitle}</h1>
-                <p>{t.emptyBody}</p>
+                <p>{t.emptyBodyExcel}</p>
                 <div className="row-btns">
                   <button className="btn primary" onClick={() => loadFileInto(null)} disabled={busy}>{busy ? t.generating : t.openFile}</button>
                   <button className="btn" onClick={loadDemo} disabled={busy}>{t.demo}</button>
@@ -264,7 +342,8 @@ function Studio() {
                 selected={selected}
                 onSelect={setSelected}
                 onMove={(id, pos) => setPositions((p) => ({ ...p, [id]: pos }))}
-                onConnect={(a, b) => change(connect(flow, a, b), [b])}
+                onConnect={(a, b, port) => change(connect(flow, a, b, port), [b])}
+                portLabels={[t.leftTable, t.rightTable]}
                 onDelete={(id) => { change(removeNode(flow, id), []); if (selected === id) setSelected(null); }}
                 onDropConnection={(from, screen, pos) => setSearch({ from, screen, pos })}
               />
@@ -322,12 +401,20 @@ function Studio() {
             locale={locale}
             node={node}
             columns={node.type === "read_file" ? (src?.source.columns ?? null) : inputCols}
-            source={src ? { rows: src.source.rows, millis: src.source.millis, profile: src.profile } : undefined}
+            rightColumns={rightCols}
+            inputCount={inputsOf(flow, node.id).length}
+            source={src ? { rows: src.source.rows, millis: src.source.millis, profile: src.profile, sheets: src.source.sheets, sheet: src.source.sheet } : undefined}
             onChange={(k) => change(updateNode(flow, node.id, k), [node.id])}
             onDelete={() => { change(removeNode(flow, node.id), []); setSelected(null); }}
             onChooseFile={() => loadFileInto(node.id)}
+            onChooseSheet={(sheet) => node.type === "read_file" && loadFileInto(node.id, { path: node.path, sheet })}
+            onChooseDest={chooseDest}
+            onExportNow={exportNow}
             onFix={fix}
             busy={busy}
+            lang={lang}
+            functions={functions}
+            checkFormula={(expr, cols) => api.formulaCheck(expr, cols)}
           />
         ) : (
           <aside className="side">

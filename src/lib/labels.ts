@@ -10,7 +10,10 @@ export function nodeLabel(n: FlowNode, t: T, rows?: number, locale?: string): [s
   if (!isConfigured(n)) return [title, t.notConfigured];
   switch (n.type) {
     case "read_file":
-      return [title, rows !== undefined ? `${baseName(n.path)} · ${rows.toLocaleString(locale)}` : baseName(n.path)];
+    {
+      const file = n.sheet ? `${baseName(n.path)} · ${n.sheet}` : baseName(n.path);
+      return [title, rows !== undefined ? `${file} · ${rows.toLocaleString(locale)}` : file];
+    }
     case "select_columns":
       return [title, `${n.columns.length} ${t.detail.columnsCount}`];
     case "change_type":
@@ -23,5 +26,17 @@ export function nodeLabel(n: FlowNode, t: T, rows?: number, locale?: string): [s
       return [title, n.keys.length ? `${t.detail.by} ${n.keys.join(", ")}` : n.aggregates.map((a) => a.alias).join(", ")];
     case "sort":
       return [title, n.keys.map((k) => `${k.column} ${k.descending ? "↓" : "↑"}`).join(", ")];
+    case "fill_nulls":
+      return [title, n.strategy === "value" ? `${n.column} ← ${String(n.value)}` : `${n.column} · ${t.strategies[n.strategy].toLowerCase()}`];
+    case "clean_text":
+      return [title, `${n.column} · ${n.ops.length}`];
+    case "formula":
+      return [title, `${n.name} = ${n.expr}`];
+    case "join":
+      return [title, n.left_on === n.right_on ? `${t.detail.by} ${n.left_on}` : `${n.left_on} = ${n.right_on}`];
+    case "union":
+      return [title, t.detail.byName];
+    case "export":
+      return [title, n.path ? baseName(n.path) : t.exportFormats[n.format]];
   }
 }

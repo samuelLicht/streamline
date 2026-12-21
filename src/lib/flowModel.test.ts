@@ -51,3 +51,44 @@ describe("insertar en medio", () => {
     expect(ancestors(r.flow, b.id)).toEqual([b.id, r.id, a.id]);
   });
 });
+
+import { hasInputs, inputAt, inputsOf, isReady, updateNode } from "./flowModel";
+
+describe("nodos con dos entradas", () => {
+  const two = () => {
+    const a = addNode(empty, "read_file", null);
+    const b = addNode(a.flow, "read_file", null);
+    const j = addNode(b.flow, "join", null);
+    return { a: a.id, b: b.id, j: j.id, flow: j.flow };
+  };
+  it("'Unir tablas' llena izquierda y luego derecha", () => {
+    const { a, b, j, flow } = two();
+    let f = connect(flow, a, j);
+    f = connect(f, b, j);
+    expect(inputAt(f, j, "left")).toBe(a);
+    expect(inputAt(f, j, "right")).toBe(b);
+    // Conectar otra vez a la derecha reemplaza solo esa entrada.
+    f = connect(f, a, j, "right");
+    expect(inputAt(f, j, "right")).toBe(a);
+    expect(inputAt(f, j, "left")).toBeNull();
+  });
+  it("'Apilar' acepta varias entradas sin repetir", () => {
+    const a = addNode(empty, "read_file", null);
+    const b = addNode(a.flow, "read_file", null);
+    const u = addNode(b.flow, "union", null);
+    let f = connect(connect(u.flow, a.id, u.id), b.id, u.id);
+    f = connect(f, a.id, u.id);
+    expect(inputsOf(f, u.id)).toEqual([a.id, b.id]);
+    expect(hasInputs(f, f.nodes.find((n) => n.id === u.id)!)).toBe(true);
+  });
+  it("un nodo está listo solo con todo lo anterior listo", () => {
+    const { a, b, j, flow } = two();
+    let f = connect(connect(flow, a, j), b, j);
+    f = updateNode(f, a, { type: "read_file", path: "a.csv", format: "csv", source: "src_1" });
+    f = updateNode(f, j, { type: "join", kind: "left", left_on: "id", right_on: "id" });
+    expect(isReady(f, j)).toBe(false);
+    f = updateNode(f, b, { type: "read_file", path: "b.csv", format: "csv", source: "src_2" });
+    expect(isReady(f, j)).toBe(true);
+    expect(ancestors(f, j).sort()).toEqual([a, b, j].sort());
+  });
+});

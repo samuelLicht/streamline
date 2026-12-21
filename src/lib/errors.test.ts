@@ -13,3 +13,10 @@ describe("friendlyError", () => {
     expect(friendlyError("error del motor: algo raro", dicts.es)).toBe("algo raro");
   });
 });
+
+describe("errores de configuración", () => {
+  it("explica los errores de fórmula y de nodos mal configurados", () => {
+    expect(friendlyError("el nodo f está mal configurado: la fórmula tiene un error (unexpected_end)", dicts.es)).toBe(dicts.es.errors.formula);
+    expect(friendlyError("el nodo f está mal configurado: elige una columna", dicts.es)).toBe("Elige una columna.");
+  });
+});

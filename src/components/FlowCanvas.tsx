@@ -13,8 +13,8 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useCallback, useEffect, useMemo } from "react";
-import type { Flow } from "../lib/api";
-import { catOf, type Cat, type Pos } from "../lib/flowModel";
+import type { Flow, Port } from "../lib/api";
+import { catOf, inputsNeeded, type Cat, type Pos } from "../lib/flowModel";
 
 export type NodeState = "idle" | "ok" | "error";
 
@@ -26,7 +26,9 @@ interface CardData extends Record<string, unknown> {
   state: NodeState;
   stateLabel: string;
   selected: boolean;
-  hasInput: boolean;
+  inputs: 0 | 1 | 2 | "many";
+  hasOutput: boolean;
+  portLabels: [string, string];
 }
 
 const stateColor: Record<NodeState, string> = { idle: "var(--muted)", ok: "var(--ok)", error: "var(--bad)" };
@@ -34,12 +36,17 @@ const stateColor: Record<NodeState, string> = { idle: "var(--muted)", ok: "var(-
 function Card({ data }: NodeProps<Node<CardData>>) {
   return (
     <div className={`node${data.selected ? " selected" : ""}`} style={{ position: "relative" }}>
-      {data.hasInput && <Handle type="target" position={Position.Left} />}
+      {data.inputs === 2 ? (
+        <>
+          <Handle id="left" type="target" position={Position.Left} style={{ top: "32%" }} title={data.portLabels[0]} aria-label={data.portLabels[0]} />
+          <Handle id="right" type="target" position={Position.Left} style={{ top: "72%" }} title={data.portLabels[1]} aria-label={data.portLabels[1]} />
+        </>
+      ) : data.inputs !== 0 && <Handle type="target" position={Position.Left} className={data.inputs === "many" ? "many" : undefined} />}
       <span className="state" style={{ background: stateColor[data.state] }} title={data.stateLabel} aria-label={data.stateLabel} />
       <div className="kind"><span className="dot" style={{ background: `var(--cat-${data.cat})` }} />{data.catLabel}</div>
       <div className="title">{data.title}</div>
       <div className="detail" title={data.detail}>{data.detail}</div>
-      <Handle type="source" position={Position.Right} />
+      {data.hasOutput && <Handle type="source" position={Position.Right} />}
     </div>
   );
 }
@@ -56,7 +63,8 @@ interface Props {
   selected: string | null;
   onSelect: (id: string | null) => void;
   onMove: (id: string, pos: Pos) => void;
-  onConnect: (from: string, to: string) => void;
+  onConnect: (from: string, to: string, port: Port | null) => void;
+  portLabels: [string, string];
   onDelete: (id: string) => void;
   /** Se soltó una conexión en un espacio vacío: abrir el buscador de nodos. */
   onDropConnection: (from: string, screen: { x: number; y: number }, flowPos: Pos) => void;
@@ -75,13 +83,13 @@ export function FlowCanvas(p: Props) {
           type: "card",
           position: p.positions[n.id] ?? { x: 0, y: 0 },
           selected: p.selected === n.id,
-          data: { title, detail, cat, catLabel: p.catLabels[cat], state, stateLabel: p.stateLabels[state], selected: p.selected === n.id, hasInput: n.type !== "read_file" },
+          data: { title, detail, cat, catLabel: p.catLabels[cat], state, stateLabel: p.stateLabels[state], selected: p.selected === n.id, inputs: inputsNeeded(n.type), hasOutput: n.type !== "export", portLabels: p.portLabels },
         };
       }),
-    [p.flow, p.positions, p.labels, p.catLabels, p.states, p.stateLabels, p.selected],
+    [p.flow, p.positions, p.labels, p.catLabels, p.states, p.stateLabels, p.selected, p.portLabels],
   );
   const edges = useMemo<Edge[]>(
-    () => p.flow.edges.map((e) => ({ id: `${e.from}->${e.to}`, source: e.from, target: e.to, style: { stroke: "var(--muted)", strokeWidth: 2 } })),
+    () => p.flow.edges.map((e) => ({ id: `${e.from}->${e.to}:${e.port ?? ""}`, source: e.from, target: e.to, targetHandle: e.port ?? undefined, style: { stroke: "var(--muted)", strokeWidth: 2 } })),
     [p.flow],
   );
 
@@ -118,7 +126,7 @@ export function FlowCanvas(p: Props) {
       edges={edges}
       nodeTypes={nodeTypes}
       onNodesChange={onNodesChange}
-      onConnect={(c) => c.source && c.target && p.onConnect(c.source, c.target)}
+      onConnect={(c) => c.source && c.target && p.onConnect(c.source, c.target, (c.targetHandle as Port | null) ?? null)}
       onConnectEnd={onConnectEnd}
       onNodeClick={(_, n) => p.onSelect(n.id)}
       onPaneClick={() => p.onSelect(null)}
