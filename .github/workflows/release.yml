@@ -1,11 +1,12 @@
 name: Publicar versión
 
-# Al subir una etiqueta v1.2.3 compila el instalador de Windows y lo publica
-# como release, con su huella SHA-256. El botón "Buscar actualizaciones" de la
-# app lee esta release.
+# Al publicar una release con etiqueta v1.2.3 (desde GitHub: Releases, Draft a
+# new release) compila el instalador de Windows y lo sube a esa release, con su
+# huella SHA-256. Si la release no tiene texto, le pone la sección de esa
+# versión de docs/CAMBIOS.md. El botón "Buscar actualizaciones" lee esta release.
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
   contents: write
@@ -33,7 +34,7 @@ jobs:
       - name: Revisar que la etiqueta coincide con la versión de la app
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $tag = "${{ github.event.release.tag_name }}".TrimStart("v")
           $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
           if ($conf.version -ne $tag) { throw "La etiqueta $tag no coincide con la versión $($conf.version)" }
       - name: Pruebas del motor
@@ -48,7 +49,7 @@ jobs:
         id: files
         shell: pwsh
         run: |
-          $ver = "${{ github.ref_name }}".TrimStart("v")
+          $ver = "${{ github.event.release.tag_name }}".TrimStart("v")
           $exe = Get-Item "target/release/bundle/nsis/STREAMLINE_${ver}_x64-setup.exe"
           $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
           "$hash  $($exe.Name)" | Out-File -Encoding ascii -NoNewline "$($exe.FullName).sha256"
@@ -61,10 +62,13 @@ jobs:
           }
           ($out -join "`n").Trim() | Out-File -Encoding utf8 notas.md
           "exe=$($exe.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
-      - name: Publicar la release
+      - name: Subir el instalador a la release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
           $exe = "${{ steps.files.outputs.exe }}"
-          gh release create "${{ github.ref_name }}" "$exe" "$exe.sha256" --title "STREAMLINE ${{ github.ref_name }}" --notes-file notas.md
+          gh release upload $env:TAG "$exe" "$exe.sha256" --clobber --repo "${{ github.repository }}"
+          $body = gh release view $env:TAG --json body --jq .body --repo "${{ github.repository }}"
+          if (-not $body.Trim()) { gh release edit $env:TAG --notes-file notas.md --repo "${{ github.repository }}" }

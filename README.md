@@ -17,7 +17,7 @@ Limpia, transforma y visualiza datos grandes sin programar. Conectas nodos, ves 
 ## Instalar y actualizar
 Baja el instalador `STREAMLINE_x.y.z_x64-setup.exe` de la [última versión](https://github.com/samuelLicht/streamline/releases/latest). Después, la app se actualiza sola desde **Buscar actualizaciones** en el panel derecho: baja la versión nueva, revisa su huella SHA-256 y la instala. Solo se conecta a internet cuando tocas ese botón.
 
-Para publicar una versión: sube la versión en `package.json`, `Cargo.toml` y `src-tauri/tauri.conf.json`, agrega su sección en `docs/CAMBIOS.md` y sube la etiqueta `vX.Y.Z`. El flujo de GitHub Actions compila el instalador y crea la release.
+Para publicar una versión: sube la versión en `package.json`, `Cargo.toml` y `src-tauri/tauri.conf.json` y agrega su sección en `docs/CAMBIOS.md`. Después, en GitHub, ve a **Releases** y luego **Draft a new release**, crea la etiqueta `vX.Y.Z` y publícala. GitHub Actions compila el instalador, lo sube a esa release con su huella y, si la dejaste sin texto, le pone las notas de `docs/CAMBIOS.md`.
 
 ## Fórmulas
 Las columnas calculadas usan fórmulas parecidas a las de una hoja de cálculo, en español o en inglés:
