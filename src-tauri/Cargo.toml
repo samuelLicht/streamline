@@ -19,3 +19,5 @@ tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2"
 serde.workspace = true
 serde_json.workspace = true
+ureq = { version = "3", features = ["platform-verifier"] }
+sha2 = "0.11"

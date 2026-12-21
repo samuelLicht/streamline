@@ -52,6 +52,7 @@ export interface ChartSpec {
 }
 export type FilterValue = string | number | boolean | null;
 export interface DashFilter { column: string; values: FilterValue[]; grain?: Grain | null; from_chart?: string | null }
+export interface UpdateInfo { current: string; latest: string; available: boolean; notes: string; asset: string | null; tag: string }
 export interface FunctionInfo { es: string; en: string; min_args: number; max_args: number; signature_es: string; signature_en: string }
 
 export const inTauri = (): boolean =>
@@ -74,5 +75,7 @@ export const api = {
   formulaCheck: (expr: string, columns: string[]) => invoke<FormulaCheck>("formula_check", { expr, columns }),
   formulaFunctions: () => invoke<FunctionInfo[]>("formula_functions"),
   flowFileOpen: (path: string) => invoke<string>("flow_file_open", { path }),
+  updateCheck: () => invoke<UpdateInfo>("update_check"),
+  updateInstall: (tag: string, asset: string) => invoke<void>("update_install", { tag, asset }),
   chartData: (flow: Flow, spec: ChartSpec, filters: DashFilter[]) => invoke<Timed<Page>>("chart_data", { flow, spec, filters }),
 };

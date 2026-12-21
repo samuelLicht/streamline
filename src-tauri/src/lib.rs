@@ -1,4 +1,5 @@
 mod commands;
+mod update;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -53,7 +54,9 @@ pub fn run() {
             commands::formula_check,
             commands::formula_functions,
             commands::flow_file_open,
-            commands::chart_data
+            commands::chart_data,
+            update::update_check,
+            update::update_install
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar STREAMLINE");

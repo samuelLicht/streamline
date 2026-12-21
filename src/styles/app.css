@@ -167,3 +167,8 @@ button { font: inherit; }
 .kpi { overflow-wrap: anywhere; }
 .kpi.long { font-size: 24px; line-height: 1.25; }
 .dash-table th.num { text-align: right; }
+
+/* Actualizaciones */
+.update { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--border); }
+.update-new { margin: 0; font-weight: 600; }
+.update-notes { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; font-family: var(--font); font-size: 13px; color: var(--text-2); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; }

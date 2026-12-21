@@ -7,6 +7,7 @@ import { FlowCanvas, type NodeState } from "./components/FlowCanvas";
 import { Inspector } from "./components/Inspector";
 import { NodeSearch } from "./components/NodeSearch";
 import { Palette } from "./components/Palette";
+import { UpdatePanel } from "./components/UpdatePanel";
 import { ChartInspector } from "./components/ChartInspector";
 import { Dashboard } from "./components/Dashboard";
 import { demoDashboard, emptyDashboard, moveChart, newChartId, pruneDashboard, suggestChart, toggleFilter, type Dashboard as Dash } from "./lib/dashboard";
@@ -469,6 +470,7 @@ function Studio() {
                   <dt>{t.version}</dt><dd>{info?.app ?? "…"}</dd>
                 </dl>
               </div>
+              <UpdatePanel t={t} />
             </aside>
           )}
         </div>
@@ -508,6 +510,7 @@ function Studio() {
                 <dt>{t.version}</dt><dd>{info?.app ?? "…"}</dd>
               </dl>
             </div>
+            <UpdatePanel t={t} />
           </aside>
         )}
       </div>
