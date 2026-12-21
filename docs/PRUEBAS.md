@@ -91,3 +91,5 @@ Pruebas automáticas: 29 del motor más 2 de lectura limitada, y 21 de la interf
 | Guardar el resultado como Excel y leerlo de nuevo | mismas filas, fechas como fechas de Excel |
 | Guardar el flujo, cerrar la app y abrirlo | vuelve a cargar los archivos y corre los 4 nodos |
 | Modo oscuro e inglés | se ven bien |
+
+En GitHub Actions windows-latest: las 31 pruebas del motor pasan, incluido Excel de ida y vuelta; instalador STREAMLINE_0.2.0_x64-setup.exe de 13,45 MB.
