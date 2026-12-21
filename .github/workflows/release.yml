@@ -1,0 +1,70 @@
+name: Publicar versión
+
+# Al subir una etiqueta v1.2.3 compila el instalador de Windows y lo publica
+# como release, con su huella SHA-256. El botón "Buscar actualizaciones" de la
+# app lee esta release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Instalador de Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+          restore-keys: windows-
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Revisar que la etiqueta coincide con la versión de la app
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          if ($conf.version -ne $tag) { throw "La etiqueta $tag no coincide con la versión $($conf.version)" }
+      - name: Pruebas del motor
+        run: cargo test -p streamline-core --locked --release
+      - name: Compilar el instalador
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm test
+          pnpm tauri build
+      - name: Huella y notas
+        id: files
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          $exe = Get-Item "target/release/bundle/nsis/STREAMLINE_${ver}_x64-setup.exe"
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($exe.Name)" | Out-File -Encoding ascii -NoNewline "$($exe.FullName).sha256"
+          # Notas: la sección de esta versión en docs/CAMBIOS.md.
+          $lines = Get-Content docs/CAMBIOS.md -Encoding utf8
+          $out = @(); $inside = $false
+          foreach ($l in $lines) {
+            if ($l -match '^## ') { $inside = ($l.Trim() -eq "## $ver"); continue }
+            if ($inside) { $out += $l }
+          }
+          ($out -join "`n").Trim() | Out-File -Encoding utf8 notas.md
+          "exe=$($exe.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+      - name: Publicar la release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $exe = "${{ steps.files.outputs.exe }}"
+          gh release create "${{ github.ref_name }}" "$exe" "$exe.sha256" --title "STREAMLINE ${{ github.ref_name }}" --notes-file notas.md
